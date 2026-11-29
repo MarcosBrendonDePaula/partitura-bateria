@@ -21,6 +21,19 @@
   #info { color:#aaa; font-size:12px; }
   main { padding:20px; display:flex; justify-content:center; }
   canvas { background:var(--papel); box-shadow:0 2px 12px rgba(0,0,0,.08); border-radius:4px; cursor:pointer; }
+  #estudo { position:fixed; right:0; top:0; bottom:0; width:min(560px,100vw); z-index:5; background:#1d2026; color:#eee;
+            overflow:auto; padding:14px 18px; box-shadow:-4px 0 20px rgba(0,0,0,.3); }
+  #estudo[hidden] { display:none; }
+  .eTopo { display:flex; justify-content:space-between; align-items:center; font-size:16px; }
+  .eDica, #eStatus, #eOnde { color:#aaa; font-size:12px; }
+  #eLista { display:flex; flex-wrap:wrap; gap:6px; }
+  #eLista button.on, #ePassos button.on { background:var(--acc); color:#111; border-color:var(--acc); }
+  #ePassos { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
+  #ePassos button { text-align:left; }
+  #cvE { background:var(--papel); border-radius:4px; display:block; margin:8px 0; cursor:default; box-shadow:none; }
+  .eCtl { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  #eTocar { background:var(--acc); color:#111; border:none; font-weight:600; }
+  #eOnde span { cursor:pointer; text-decoration:underline; margin-right:6px; }
   .legenda { color:var(--dim); font-size:12px; text-align:center; padding:0 0 30px; }
 </style>
 </head>
@@ -37,15 +50,35 @@
     <label>bateria <input id="vDrums" type="range" min="0" max="100" value="60"></label>
     <label><input id="seguir" type="checkbox" checked> seguir</label>
   </div>
+  <button id="abrirEstudo">🥁 Estudar ritmos</button>
   <span id="info"></span>
 </header>
+<aside id="estudo" hidden>
+  <div class="eTopo"><b>Estudar ritmos</b><button id="fecharEstudo">✕</button></div>
+  <p class="eDica">O sistema encontrou sozinho os ritmos (grooves) que se repetem e as viradas da música.
+  Escolha um, estude passo a passo (uma peça de cada vez) e vá aumentando a velocidade.</p>
+  <div id="eLista"></div>
+  <div id="ePainel" hidden>
+    <h3 id="eTitulo"></h3>
+    <div id="ePassos"></div>
+    <canvas id="cvE"></canvas>
+    <div class="eCtl">
+      <button id="eTocar">▶ Tocar em loop</button>
+      <label>velocidade <select id="eVel"><option value="0.5">50%</option><option value="0.6">60%</option><option value="0.75" selected>75%</option><option value="0.9">90%</option><option value="1">100%</option></select></label>
+      <label><input id="eMetro" type="checkbox" checked> metrônomo</label>
+      <label><input id="eMusica" type="checkbox"> com a música</label>
+    </div>
+    <p id="eStatus"></p>
+    <p id="eOnde"></p>
+  </div>
+</aside>
 <main><canvas id="cv"></canvas></main>
 <p class="legenda">Clique num compasso para pular até ele · <b>Espaço</b> play/pause · compassos com fundo vermelho = quebra de padrão</p>
 
 <script src="faixas.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const cv = $('#cv'), g = cv.getContext('2d');
+const cv = $('#cv'); let g = cv.getContext('2d');
 
 // posição vertical (em meios-espaços a partir da 1ª linha de cima) e tipo de cabeça
 const PECA = {
@@ -105,7 +138,7 @@ async function carregar() {
     (dados.kit_descricao ? ` · kit: ${dados.kit_descricao}` : '') +
     (dados.variacoes?.some(v => v.aceita) ? ` · variações: ${dados.variacoes.filter(v => v.aceita).map(v => `${v.peca}→${v.variacao} (${v.batidas})`).join(', ')}` : '') +
     (dados.conducao && Object.keys(dados.conducao).length ? ` · condução: ${Object.entries(dados.conducao).map(([k, v]) => `${k} ${v} comp.`).join(', ')}` : '');
-  desenhar();
+  desenhar(); window.montarEstudo?.();
   const urlDrums = dados.audio_drums || `separado/melhor/${nome}/drums.wav`;
   const urlMix = dados.audio_drums ? dados.audio_mix : `musicas/${nome}.mp3`;
   const [drums, mix0] = await Promise.all([
@@ -420,7 +453,7 @@ cv.onclick = e => {
 };
 document.onkeydown = e => {
   if (e.target.tagName === 'SELECT') return;
-  if (e.code === 'Space') { e.preventDefault(); tocando ? parar() : tocar(); }
+  if (e.code === 'Space') { e.preventDefault(); if (!$('#estudo').hidden && typeof est !== 'undefined' && est) return eTocando ? eParar() : eTocar(); tocando ? parar() : tocar(); }
   if (e.code === 'ArrowRight') irPara(agora() + 5);
   if (e.code === 'ArrowLeft') irPara(agora() - 5);
 };
@@ -428,5 +461,6 @@ addEventListener('resize', () => dados && desenhar());
 
 if (sel.options.length) carregar();
 </script>
+<script src="estudo.js"></script>
 </body>
 </html>

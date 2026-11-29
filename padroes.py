@@ -149,8 +149,28 @@ def processar(nome):
 
     saida = Path("partituras")
     (saida / f"{nome}_padroes.md").write_text("\n".join(rel), encoding="utf-8")
+    # ritmos para estudo: cada groove com o compasso que melhor o representa
+    def trecho(c):
+        a = grade[min(c * TEMPOS, len(grade) - 1)]
+        b = grade[min((c + 1) * TEMPOS, len(grade) - 1)]
+        return round(float(a), 3), round(float(b), 3)
+    ritmos = []
+    for i, g in enumerate(grupos[:8]):
+        ex = max(g["membros"], key=lambda c: (similaridade(assins[c], g["modelo"]), -c))
+        ini, fim = trecho(ex)
+        ritmos.append({"letra": chr(65 + i), "compassos": sorted(int(c) for c in g["membros"]),
+                       "exemplo": int(ex), "inicio": ini, "fim": fim,
+                       "pecas": sorted({p for p, _ in g["modelo"]})})
+    viradas = []
+    for c, seg, sim, k in quebras:
+        if viradas and viradas[-1]["compassos"][-1] == c - 1:
+            viradas[-1]["compassos"].append(int(c)); viradas[-1]["fim"] = trecho(c)[1]
+        else:
+            ini, fim = trecho(c)
+            viradas.append({"compassos": [int(c)], "inicio": ini, "fim": fim})
     dados_l = dict(dados, notas=sorted(limpas, key=lambda n: (n["batida"], n["nota"])),
-                   compassos={str(c): t.split()[3] for c, t in zip(sorted(por), linha_tempo)})
+                   compassos={str(c): t.split()[3] for c, t in zip(sorted(por), linha_tempo)},
+                   ritmos=ritmos, viradas=viradas)
     (saida / f"{nome}_bateria_limpo.json").write_text(json.dumps(dados_l, ensure_ascii=False), encoding="utf-8")
     gerar_midi(dados_l["notas"], np.array(grade), saida / f"{nome}_bateria_limpo.mid")
     print(f"{nome}: {len(grupos)} grooves, {len(quebras)} quebras, {removidas} removidas, {inferidas} completadas "

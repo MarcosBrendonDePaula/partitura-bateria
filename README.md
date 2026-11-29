@@ -245,3 +245,14 @@ pip install git+https://github.com/MZehren/ADTOF.git tf_keras
 ```
 
 O script já define `TF_USE_LEGACY_KERAS=True`.
+
+## Estudar ritmos (na partitura)
+
+O botão **🥁 Estudar ritmos** em `partitura.html` lista os ritmos (grooves) e as viradas que `padroes.py` encontrou sozinho. Eles ficam em `ritmos` e `viradas` no JSON `_limpo`.
+
+Para cada ritmo:
+
+- **Passos:** primeiro só o bumbo, depois + caixa, + condução (chimbal ou ride), + tons e pratos, + ghost notes. Cada passo toca só as faixas separadas dessas peças.
+- **Loop** do compasso que melhor representa o ritmo, com velocidade de 50% a 100% e metrônomo.
+- **Contador de voltas,** com sugestão de quando acelerar ou passar ao próximo passo.
+- **Lista dos compassos** onde o ritmo aparece. Clicar num deles toca aquele trecho na música.
