@@ -151,6 +151,75 @@ def separar_tons(y, ataques_tom):
     return [(mapa[int(r)][0], mapa[int(r)][1], t, fo) for (t, fo, _), r in zip(alturas, rot)]
 
 
+MAOS_PELE = ("snare", "tom")          # peças onde flam faz sentido
+
+
+def limpar_ataques(ataques, janela=0.035):
+    """1) vazamento hh<->ride: o mais fraco some se cair junto (<25 ms) e for < 60% do outro
+       2) flam: batida fraca seguida (15-45 ms) por forte na mesma peça de pele -> vira 1 nota com flam
+       3) alinhamento: ataques de peças diferentes a < 35 ms viram um acorde (tempo do mais forte)."""
+    at = sorted(([p, n, t, f, False] for p, n, t, f in ataques), key=lambda a: a[2])
+    vazou = set()
+    cond = [i for i, a in enumerate(at) if a[0].startswith(("hh", "ride"))]
+    for x, i in enumerate(cond):
+        for j in cond[x + 1:]:
+            if at[j][2] - at[i][2] > 0.025:
+                break
+            if at[i][0][:2] != at[j][0][:2]:            # um é hh e o outro ride
+                fraco, forte = (i, j) if at[i][3] < at[j][3] else (j, i)
+                if at[fraco][3] < 0.6 * at[forte][3]:
+                    vazou.add(fraco)
+    at = [a for k, a in enumerate(at) if k not in vazou]
+
+    flams, sai = 0, set()
+    for i, a in enumerate(at):
+        if not a[0].startswith(MAOS_PELE):
+            continue
+        for j in range(i + 1, len(at)):
+            b = at[j]
+            if b[2] - a[2] > 0.045:
+                break
+            if b[0].startswith(MAOS_PELE) and b[2] - a[2] >= 0.012 and a[3] < 0.75 * b[3]:
+                b[4] = True; sai.add(i); flams += 1
+                break
+    at = [a for k, a in enumerate(at) if k not in sai]
+
+    # alinhamento em acordes
+    i = 0
+    while i < len(at):
+        j = i
+        while j + 1 < len(at) and at[j + 1][2] - at[i][2] < janela:
+            j += 1
+        if j > i:
+            grupo = at[i:j + 1]
+            ref = max(grupo, key=lambda a: a[3] * (1.5 if a[0] in ("kick", "snare") else 1))[2]
+            for a in grupo:
+                a[2] = ref
+        i = j + 1
+    # regra física: 2 mãos -> no máximo 2 peças de mão no mesmo instante
+    PES = ("kick",)
+    impossiveis = 0
+    por_t = {}
+    for k, a in enumerate(at):
+        if not a[0].startswith(PES):
+            por_t.setdefault(round(a[2], 4), []).append(k)
+    tirar = set()
+    for ks in por_t.values():
+        if len(ks) > 2:
+            pri = sorted(ks, key=lambda k: -(at[k][3] * (1.5 if at[k][0] == "snare" else 1)))
+            tirar.update(pri[2:]); impossiveis += len(pri) - 2
+    # 1 pé no bumbo: duas batidas a < 60 ms não acontecem (exceto pedal duplo, raro)
+    ult = None
+    for k, a in enumerate(at):
+        if a[0] == "kick":
+            if ult is not None and a[2] - at[ult][2] < 0.06:
+                tirar.add(k if a[3] < at[ult][3] else ult); impossiveis += 1
+            ult = k
+    at = [a for k, a in enumerate(at) if k not in tirar]
+    print(f"  limpeza: {len(vazou)} vazamentos hh/ride, {flams} flams, {impossiveis} notas fisicamente impossíveis")
+    return [(p, n, t, f) for p, n, t, f, _ in at], {round(t, 4) for p, n, t, f, fl in at if fl}
+
+
 # divisões possíveis de um tempo e o "custo" de usá-las (prefere a mais simples)
 DIVISOES = {4: 0.000, 3: 0.006, 6: 0.010, 8: 0.012}
 
@@ -173,7 +242,16 @@ def montar_notas(ataques, grade):
         ibi = lista[0][5]
         pesos = np.array([max(x[3], 0.2) for x in lista])
         fr = np.array([x[4] for x in lista])
-        melhor = min(DIVISOES, key=lambda d: np.sum(pesos * np.abs(fr - np.round(fr * d) / d)) * ibi / pesos.sum() + DIVISOES[d])
+        custo = lambda d: np.sum(pesos * np.abs(fr - np.round(fr * d) / d)) * ibi / pesos.sum() + DIVISOES[d]
+        melhor = min(DIVISOES, key=custo)
+        # fusa/sextina só com evidência: >= 2 notas em posições que a semicolcheia não representa
+        while melhor in (8, 6):
+            pos = np.round(fr * melhor).astype(int) % melhor
+            # fusa: posições ímpares de 8; sextina: posições ímpares de 6 exceto a 3 (= colcheia)
+            proprias = np.sum(pos % 2 == 1) if melhor == 8 else np.sum((pos % 2 == 1) & (pos != 3))
+            if proprias >= 2:
+                break
+            melhor = min((d for d in DIVISOES if d < melhor and d != 6 or d == 4), key=custo)
         for peca, nota, t, forca, frac, _ in lista:
             b = round(i + round(frac * melhor) / melhor, 4)
             if (nota, b) in vistos:
@@ -357,6 +435,7 @@ def processar(nome, origem="melhor"):
             n_, pos, x, _ = kitmod.GM[peca]
             kit[peca] = {"nota": nota, "y": pos, "x": x}
 
+    ataques, tempos_flam = limpar_ataques(ataques)
     score, tipo, off, grade, notas, rep, back = escolher_grade(ataques, grade)
     grade, ajustes = corrigir_fase(ataques, grade)
     grade = refinar_grade(ataques, grade)
@@ -369,6 +448,9 @@ def processar(nome, origem="melhor"):
     bpm = 60.0 / np.median(np.diff(grade))
     print(f"  grade escolhida: {tipo}, tempo 1 deslocado {off} -> BPM ~ {bpm:.1f} "
           f"(repetição {rep:.2f}, backbeat {back:.2f})")
+    for n in notas:
+        if n["tempo"] in tempos_flam and n["peca"].startswith(MAOS_PELE):
+            n["flam"] = True
     print("  kit: " + kitmod.descrever(perfis))
     for peca in sorted(kit, key=lambda k: kit[k]["y"]):
         print(f"  {peca:12s} {sum(n['peca'] == peca for n in notas):5d} notas")

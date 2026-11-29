@@ -60,8 +60,33 @@ def caracteristicas(y, t, ate_proximo=0.40):
             "decaimento": float(np.log10(fim / ini + 1e-6))}
 
 
+def chimbal_aberto(y, ataques):
+    """Chimbal aberto = batida que soa bem mais longa que o normal DESTA música.
+    Usa z-score robusto (mediana/MAD) do decaimento, medido só até a próxima batida
+    e apenas quando há espaço suficiente (>= 120 ms) para o som abrir."""
+    tempos = [t for t, _ in ataques] + [1e9]
+    dec = []
+    for i, (t, fo) in enumerate(ataques):
+        gap = tempos[i + 1] - t
+        c = caracteristicas(y, t, gap) if gap >= 0.12 else None
+        dec.append(c["decaimento"] if c else None)
+    validos = np.array([d for d in dec if d is not None])
+    if len(validos) < 10:
+        return [False] * len(ataques)
+    med = np.median(validos); mad = np.median(np.abs(validos - med)) * 1.4826 + 1e-6
+    return [d is not None and (d - med) / mad > 2.5 and d > -0.6 for d in dec]
+
+
 def agrupar(trilha, y, ataques):
     """Retorna (lista de (subpeça, t, força), perfil) para uma trilha."""
+    if trilha == "hh":
+        aberto = chimbal_aberto(y, ataques)
+        out = []
+        for (t, fo), ab in zip(ataques, aberto):
+            nome = "hh_aberto" if ab else "hh_fechado"
+            nota, pos, x, _ = GM[nome]; out.append((nome, nota, t, fo, pos, x))
+        n_ab = sum(aberto)
+        return out, {"trilha": "hh", "pecas": 2 if n_ab else 1, "centros": [], "medida": "decaimento", "abertos": n_ab}
     regra = REGRAS[trilha]
     feats, ok = [], []
     tempos = [t for t, _ in ataques] + [1e9]
@@ -134,7 +159,7 @@ def descrever(perfis):
             hz = [55 * 2 ** (c / 12) for c in p["centros"]]
             linhas.append(f"{p['pecas']} tom(s): " + ", ".join(f"{h:.0f}Hz" for h in hz))
         elif p["trilha"] == "hh":
-            linhas.append("chimbal fechado + aberto" if p["pecas"] == 2 else "chimbal (só fechado)")
+            linhas.append(f"chimbal fechado + aberto ({p.get('abertos', '?')}x)" if p["pecas"] == 2 else "chimbal (só fechado)")
         elif p["trilha"] == "crash":
             linhas.append(f"{p['pecas']} crash(es)")
         elif p["trilha"] == "ride":
