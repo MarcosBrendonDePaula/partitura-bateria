@@ -64,6 +64,9 @@ def main():
 
     print("[3/3] verificando padrões")
     padroes.processar(rotulo)
+    import estudo_audio
+    print("      gerando clipes de estudo dos ritmos")
+    estudo_audio.processar(rotulo)
     import importlib
     importlib.reload(sys.modules["gerar_lista"])
     print(f"\nPronto. Abra partitura.html e escolha '{rotulo}'.")

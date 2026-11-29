@@ -256,3 +256,5 @@ Para cada ritmo:
 - **Loop** do compasso que melhor representa o ritmo, com velocidade de 50% a 100% e metrônomo.
 - **Contador de voltas,** com sugestão de quando acelerar ou passar ao próximo passo.
 - **Lista dos compassos** onde o ritmo aparece. Clicar num deles toca aquele trecho na música.
+
+O áudio do estudo é gerado por `estudo_audio.py`, que o `gerar.py` já chama. Para cada passo ele grava um clipe `.ogg` em `partituras/estudo/<rotulo>/`, só com as peças daquele passo. A emenda do loop é feita com crossfade, então não há corte nem recarga.
