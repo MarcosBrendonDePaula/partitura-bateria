@@ -82,8 +82,24 @@ function eTocar() {
   if (!est) return;
   parar();                                   // pausa o player principal
   const vel = +$('#eVel').value;
-  for (const a of Object.values(eAudios)) { a.playbackRate = vel; a.currentTime = est.it.inicio; a.play().catch(() => {}); }
-  aplicarVolumes(); eTocando = true; eUltBatida = null; $('#eTocar').textContent = '❚❚ Parar';
+  for (const a of Object.values(eAudios)) a.playbackRate = vel;
+  aplicarVolumes(); eTocando = true; $('#eTocar').textContent = '❚❚ Parar';
+  reiniciar();
+}
+// volta ao início do trecho sem cortes: pausa tudo, posiciona, espera TODAS as faixas
+// ficarem prontas e só então toca junto (posicionar faixas tocando é o que corta o som)
+let eReiniciando = false, eAjustado = false;
+async function reiniciar() {
+  eReiniciando = true; eUltBatida = null; eAjustado = false;
+  const faixas = Object.values(eAudios);
+  faixas.forEach(a => a.pause());
+  await Promise.all(faixas.map(a => new Promise(ok => {
+    const fim = () => { a.removeEventListener('seeked', fim); ok(); };
+    a.addEventListener('seeked', fim); setTimeout(fim, 400);
+    a.currentTime = Math.max(0, est.it.inicio - 0.03);   // começa um tiquinho antes: não corta o 1º ataque
+  })));
+  if (eTocando) await Promise.all(faixas.map(a => a.play().catch(() => {})));
+  eReiniciando = false;
 }
 function eParar() {
   Object.values(eAudios).forEach(a => a.pause());
@@ -106,17 +122,19 @@ function statusEstudo() {
   $('#eStatus').textContent = dica;
 }
 function tickEstudo() {
-  if (!eTocando || !est) return;
+  if (!eTocando || !est || eReiniciando) return;
   const ref = eAudios.kick, t = ref.currentTime;
   if (t >= est.it.fim || ref.ended) {
-    eVoltas++; statusEstudo();
-    for (const a of Object.values(eAudios)) a.currentTime = est.it.inicio;
-    eUltBatida = null; return;
+    eVoltas++; statusEstudo(); reiniciar(); return;
   }
   const b = Math.floor(batidaEm(t) + 0.02);
   if ($('#eMetro').checked && eUltBatida !== null && b !== eUltBatida) bip(b % 4 === 0);
   eUltBatida = b;
-  for (const a of Object.values(eAudios)) if (a !== ref && Math.abs(a.currentTime - t) > 0.08) a.currentTime = t;
+  // só corrige uma faixa se ela se perdeu de verdade (> 150 ms), e no máximo uma vez por volta
+  if (!eAjustado && Object.values(eAudios).some(a => Math.abs(a.currentTime - t) > 0.15)) {
+    eAjustado = true;
+    for (const a of Object.values(eAudios)) if (a !== ref && Math.abs(a.currentTime - t) > 0.15) a.currentTime = t;
+  }
   desenharEstudo(t);
 }
 
@@ -150,6 +168,6 @@ function desenharEstudo(t) {
 $('#abrirEstudo').onclick = () => { $('#estudo').hidden = false; };
 $('#fecharEstudo').onclick = () => { eParar(); $('#estudo').hidden = true; };
 $('#eTocar').onclick = () => eTocando ? eParar() : eTocar();
-$('#eVel').onchange = () => { for (const a of Object.values(eAudios)) a.playbackRate = +$('#eVel').value; eVoltas = 0; statusEstudo(); };
+$('#eVel').onchange = () => { for (const a of Object.values(eAudios)) a.playbackRate = +$('#eVel').value; eVoltas = 0; statusEstudo(); if (eTocando) reiniciar(); };
 $('#eMusica').onchange = aplicarVolumes;
 (function loopE() { tickEstudo(); requestAnimationFrame(loopE); })();
