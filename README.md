@@ -232,3 +232,16 @@ modelos/            pesos baixados                         ┘
 
 Use o sistema apenas com áudio que você tem direito de usar. O repositório não contém nem deve conter músicas,
 partituras transcritas ou apostilas de terceiros.
+
+## Segunda opinião: ADTOF (opcional)
+
+`python comparar_adtof.py [rotulo ...]` roda o modelo [ADTOF](https://github.com/MZehren/ADTOF), treinado só para bateria, e mostra por classe (bumbo, caixa, chimbal, tons, pratos) quanto ele concorda com a nossa transcrição.
+
+Instalação no Windows: o madmom precisa ser compilado. Rode o `vcvars64.bat` do Visual Studio antes, depois:
+
+```
+pip install --no-build-isolation git+https://github.com/CPJKU/madmom.git
+pip install git+https://github.com/MZehren/ADTOF.git tf_keras
+```
+
+O script já define `TF_USE_LEGACY_KERAS=True`.
