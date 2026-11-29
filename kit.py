@@ -33,6 +33,21 @@ GM = {
     "crash1": (49, -2, True, "Crash"),
     "crash2": (57, -3, True, "Crash 2"),
 }
+# tipos extras que o usuário pode atribuir no estudo do kit
+GM.update({
+    "splash": (55, -3, True, "Splash"),
+    "china": (52, -3, True, "China"),
+    "cowbell": (56, -1, False, "Cowbell"),
+    "caixa_aro": (40, 3, True, "Caixa (aro/rimshot)"),
+    "caixa_cross": (37, 3, True, "Cross-stick"),
+    "timbale_agudo": (65, 0, False, "Timbale agudo"),
+    "timbale_grave": (66, 1, False, "Timbale grave"),
+    "hh_pe": (44, 9, True, "Chimbal (pé)"),
+    "surdo": (41, 6, False, "Surdo"),
+})
+TRILHA_DA_PECA = lambda p: ("toms" if p.startswith("tom") else "hh" if p.startswith("hh") else
+                           "ride" if p.startswith("ride") else "crash" if p.startswith("crash") else p)
+
 # tons do agudo ao grave: (nota GM, posição)
 TONS_GM = [(50, 0), (48, 1), (47, 2), (45, 4), (43, 5), (41, 6)]
 

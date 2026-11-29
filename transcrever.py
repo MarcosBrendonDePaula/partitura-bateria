@@ -481,19 +481,53 @@ def refinar_grade(ataques, grade, iteracoes=4):
     return g
 
 
+def carregar_estudo(rotulo):
+    """Correções opcionais (kits/<rotulo>.json). O padrão é o sistema descobrir sozinho;
+    isto só existe para quando a pessoa quiser forçar algo."""
+    arq = Path("kits") / f"{rotulo}.json"
+    return json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else {}
+
+
+def aplicar_estudo(estudo, ataques, kit, trilhas):
+    """Ordem: remover -> juntar -> renomear."""
+    if not estudo:
+        return ataques
+    at = [list(a) for a in ataques]
+    remover = set(estudo.get("remover", []))
+    at = [a for a in at if a[0] not in remover]
+    for a in at:
+        a[0] = estudo.get("juntar", {}).get(a[0], a[0])
+        a[0] = estudo.get("renomear", {}).get(a[0], a[0])
+    for a in at:
+        if a[0] in kitmod.GM:
+            nota, pos, x, _ = kitmod.GM[a[0]]
+            a[1] = nota; kit[a[0]] = {"nota": nota, "y": pos, "x": x}
+    usados = {a[0] for a in at}
+    for k in list(kit):
+        if k not in usados:
+            del kit[k]
+    print(f"  correções manuais aplicadas: {', '.join(k for k in estudo if estudo[k])}")
+    return [tuple(a) for a in at]
+
+
 def processar(nome, origem="melhor"):
     base = Path("separado") / origem / nome
+    rotulo = nome + ("_direto" if origem == "direto" else "")
+    estudo = carregar_estudo(rotulo)
+    if estudo.get("tons"):
+        kitmod.TONS_FORCADOS = int(estudo["tons"])
     print(f"\n=== {nome} ===")
     drums = carregar_mono(base / "drums.wav")
     tempo, grade = detectar_batidas(drums)
     print(f"  beat tracker: BPM ~ {tempo:.1f}")
 
-    ataques, kit, perfis = [], {}, []
+    ataques, kit, perfis, trilhas = [], {}, [], {}
     for peca, (nota, limiar, dist) in PECAS.items():
         arq = base / "bateria" / f"{peca}.wav"
         if not arq.exists():
             continue
         y = carregar_mono(arq)
+        trilhas[peca] = y
         det = detectar_ataques(y, limiar, dist)
         if peca in kitmod.REGRAS:
             rot, perfil = kitmod.agrupar(peca, y, det)
@@ -506,6 +540,7 @@ def processar(nome, origem="melhor"):
             n_, pos, x, _ = kitmod.GM[peca]
             kit[peca] = {"nota": nota, "y": pos, "x": x}
 
+    ataques = aplicar_estudo(estudo, ataques, kit, trilhas)
     ataques, tempos_flam = limpar_ataques(ataques)
     # estuda a bateria desta música e confere cada batida contra o estudo (automático)
     import perfil
@@ -546,18 +581,38 @@ def processar(nome, origem="melhor"):
     for n in notas:
         if n["tempo"] in tempos_flam and n["peca"].startswith(MAOS_PELE):
             n["flam"] = True
+    por_peca = {}
+    for n in notas:
+        if n.get("tempo") is not None:
+            por_peca.setdefault(n["peca"], []).append(n)
+    for peca, lista in por_peca.items():
+        y = trilhas.get(kitmod.TRILHA_DA_PECA(peca))
+        if y is None:
+            continue
+        lista.sort(key=lambda n: n["tempo"])
+        for i, n in enumerate(lista):
+            prox = lista[i + 1]["tempo"] if i + 1 < len(lista) else n["tempo"] + 1
+            c = kitmod.caracteristicas(y, n["tempo"], prox - n["tempo"])
+            if c:
+                n["som"] = [round(c["altura"], 2), round(c["brilho"], 2), round(c["decaimento"], 3)]
+    import variacoes
+    achados = variacoes.descobrir(notas, kit)
+    for a in achados:
+        if a["aceita"]:
+            print(f"  variação descoberta: {a['peca']} -> {a['variacao']} ({a['batidas']} batidas; "
+                  f"alternância {a['alternancia']}, posição {a['posicao_diferente']})")
     print("  kit: " + kitmod.descrever(perfis))
     for peca in sorted(kit, key=lambda k: kit[k]["y"]):
         print(f"  {peca:12s} {sum(n['peca'] == peca for n in notas):5d} notas")
 
     saida = Path("partituras"); saida.mkdir(exist_ok=True)
-    rot = nome + ("_direto" if origem == "direto" else "")
+    rot = rotulo
     mix = next((str(p).replace("\\", "/") for p in Path("musicas").glob(f"{nome}.*")), None)
     gerar_midi(notas, grade, saida / f"{rot}_bateria.mid")
     (saida / f"{rot}_bateria.json").write_text(json.dumps(
         {"musica": rot, "audio_drums": f"separado/{origem}/{nome}/drums.wav", "audio_mix": mix, "bpm": round(float(bpm), 2), "grade": [round(float(g), 4) for g in grade],
          "kit": kit, "kit_descricao": kitmod.descrever(perfis), "perfil": perfil_info,
-         "conducao": getattr(regras_pratos, "resumo", {}),
+         "conducao": getattr(regras_pratos, "resumo", {}), "variacoes": achados,
          "notas": notas}, ensure_ascii=False), encoding="utf-8")
     print(f"  -> partituras/{rot}_bateria.mid / .json")
 

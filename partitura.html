@@ -103,6 +103,7 @@ async function carregar() {
   quebras = new Set(Object.entries(dados.compassos || {}).filter(([, t]) => t === 'QUEBRA').map(([c]) => +c));
   $('#info').textContent = `${dados.notas.length} notas · ~${Math.round(dados.bpm)} BPM` +
     (dados.kit_descricao ? ` · kit: ${dados.kit_descricao}` : '') +
+    (dados.variacoes?.some(v => v.aceita) ? ` · variações: ${dados.variacoes.filter(v => v.aceita).map(v => `${v.peca}→${v.variacao} (${v.batidas})`).join(', ')}` : '') +
     (dados.conducao && Object.keys(dados.conducao).length ? ` · condução: ${Object.entries(dados.conducao).map(([k, v]) => `${k} ${v} comp.`).join(', ')}` : '');
   desenhar();
   const urlDrums = dados.audio_drums || `separado/melhor/${nome}/drums.wav`;
@@ -314,6 +315,11 @@ function cabeca(n, p, x, y, y0) {
     if (n.peca === 'hh_aberto') { g.beginPath(); g.arc(x, y0 - 4.2 * ESP, 2.6, 0, 7); g.stroke(); }
   } else {
     g.beginPath(); g.ellipse(x, y, 4.6, 3.4, -0.35, 0, 7); g.fill();
+    if (n.ghost) {   // ghost note: cabeça entre parênteses
+      g.lineWidth = 1.1;
+      g.beginPath(); g.arc(x + 1, y, 8, Math.PI * 0.72, Math.PI * 1.28); g.stroke();
+      g.beginPath(); g.arc(x - 1, y, 8, -Math.PI * 0.28, Math.PI * 0.28); g.stroke();
+    }
   }
   g.strokeStyle = '#999'; g.lineWidth = 1;
   for (let ly = y0 - ESP; ly >= y - 1; ly -= ESP) { g.beginPath(); g.moveTo(x - 7, ly); g.lineTo(x + 7, ly); g.stroke(); }

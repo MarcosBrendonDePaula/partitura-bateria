@@ -107,6 +107,9 @@ começando em 0, e eles batem.
   2 e 4) e pelos crashes; corrige pulos do beat tracker; puxa a grade para onde o baterista realmente tocou.
 - **Quantização**: cada tempo escolhe sua divisão — semicolcheia, tercina, sextina ou fusa — só usando as
   complexas quando há evidência.
+- **Variações**: dentro de cada peça, agrupa os sons parecidos e só aceita uma variação se o **ritmo confirmar**
+  (alternância acima do acaso ou posição no compasso diferente) e a diferença não for só a força da batida.
+  Assim encontra ghost notes, aro, cross-stick, cúpula, splash/china, crash 2, chimbal aberto.
 - **Pratos**: crash precisa de apoio (bumbo/caixa) ou ser forte; a condução é unificada por compasso; cada
   batida é marcada como **condução** ou **ataque**.
 
@@ -174,6 +177,7 @@ Esta seção é para quem vai **ler ou modificar o código** (pessoa ou modelo).
 | `bateria_direta.py` | DrumSep em áudio que já é bateria | `processar(src, nome)` |
 | `transcrever.py` | ataques → notas → MIDI/JSON | `processar(nome, origem)`, `detectar_ataques`, `limpar_ataques`, `escolher_grade`, `corrigir_fase`, `refinar_grade`, `montar_notas`, `regras_pratos`, `gerar_midi` |
 | `kit.py` | quantas peças há em cada trilha | `agrupar(trilha, y, ataques)`, `tons_por_picos`, `validar_alternancia`, `chimbal_aberto`, tabela `GM` |
+| `variacoes.py` | descobre variações de cada peça (som + ritmo) | `descobrir(notas, kit)` |
 | `perfil.py` | timbre de cada peça desta música | `aprender(y, ataques)`, `conferir(y, ataques, modelos, notas_kit)` |
 | `padroes.py` | grooves, quebras, limpeza | `processar(rotulo)` |
 | `medir.py` | métrica de encaixe na grade | `medir(rotulo)` |
@@ -187,12 +191,15 @@ Um **ataque** (interno) é a tupla `(peca, nota_gm, tempo_s, forca_0a1)`.
 Uma **nota** no JSON:
 ```json
 {"peca": "snare", "nota": 38, "tempo": 12.3456, "batida": 25.75, "forca": 0.82,
- "div": 4, "flam": true, "funcao": "ataque", "inferida": true}
+ "div": 4, "flam": true, "ghost": true, "funcao": "ataque", "inferida": true,
+ "som": [altura_semitons, brilho_semitons, decaimento]}
 ```
 - `batida`: posição em tempos desde o início da grade (`batida // 4` = compasso, 4/4).
 - `div`: divisão do tempo usada na quantização (4, 3, 6 ou 8).
 - `tempo`: instante real em segundos (`null` em notas `inferida` pelo verificador de padrões).
-- `flam`, `funcao`, `inferida`: opcionais.
+- `flam`, `ghost`, `funcao`, `inferida`, `som`: opcionais.
+- Correções manuais opcionais em `kits/<rotulo>.json` (`tons`, `remover`, `juntar`, `renomear`) são aplicadas
+  automaticamente pelo `transcrever.py`; o padrão é o sistema decidir sozinho.
 
 O JSON também tem `grade` (instante de cada batida, em s), `bpm`, `kit` (`peça → {nota, y, x}` usado pela
 partitura), `kit_descricao`, `perfil`, `conducao`, e no `_limpo` também `compassos` (`igual|variação|QUEBRA`).

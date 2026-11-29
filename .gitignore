@@ -19,3 +19,6 @@ apostilas/
 # saídas geradas (transcrições de músicas)
 partituras/
 faixas.js
+
+# correções do estudo do kit (ligadas a músicas específicas)
+kits/
