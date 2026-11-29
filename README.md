@@ -257,4 +257,7 @@ Para cada ritmo:
 - **Contador de voltas,** com sugestão de quando acelerar ou passar ao próximo passo.
 - **Lista dos compassos** onde o ritmo aparece. Clicar num deles toca aquele trecho na música.
 
-O áudio do estudo é gerado por `estudo_audio.py`, que o `gerar.py` já chama. Para cada passo ele grava um clipe `.ogg` em `partituras/estudo/<rotulo>/`, só com as peças daquele passo. A emenda do loop é feita com crossfade, então não há corte nem recarga.
+O áudio do estudo é gerado por `estudo_audio.py`, que o `gerar.py` já chama. Ele gera um clipe para cada passo em cada velocidade (50, 75, 90 e 100%), em `partituras/estudo/<rotulo>/*.js` (base64, funciona em `file://`).
+
+- **Velocidade sem mudar a afinação:** a bateria é recortada em cada batida e recolocada mais espaçada; a música é esticada por phase vocoder.
+- **Reprodução:** a página toca tudo pelo Web Audio num relógio só. O loop é exato, e a música e o metrônomo são agendados nesse mesmo relógio, então não saem do tempo.
