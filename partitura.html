@@ -102,7 +102,8 @@ async function carregar() {
   dados = await carregarDados(`${nome}_bateria${suf}`).catch(() => carregarDados(`${nome}_bateria`));
   quebras = new Set(Object.entries(dados.compassos || {}).filter(([, t]) => t === 'QUEBRA').map(([c]) => +c));
   $('#info').textContent = `${dados.notas.length} notas · ~${Math.round(dados.bpm)} BPM` +
-    (dados.kit_descricao ? ` · kit: ${dados.kit_descricao}` : '');
+    (dados.kit_descricao ? ` · kit: ${dados.kit_descricao}` : '') +
+    (dados.conducao && Object.keys(dados.conducao).length ? ` · condução: ${Object.entries(dados.conducao).map(([k, v]) => `${k} ${v} comp.`).join(', ')}` : '');
   desenhar();
   const urlDrums = dados.audio_drums || `separado/melhor/${nome}/drums.wav`;
   const urlMix = dados.audio_drums ? dados.audio_mix : `musicas/${nome}.mp3`;
@@ -307,6 +308,9 @@ function cabeca(n, p, x, y, y0) {
     const r = 3.6;
     g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); g.stroke();
     if (n.peca.startsWith('ride')) { g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.stroke(); }
+    if (n.funcao === 'ataque' && n.peca.startsWith('crash')) {   // acento ">" sobre o ataque
+      g.lineWidth = 1.3; g.beginPath(); g.moveTo(x - 4, y - 9); g.lineTo(x + 3, y - 7); g.lineTo(x - 4, y - 5); g.stroke();
+    }
     if (n.peca === 'hh_aberto') { g.beginPath(); g.arc(x, y0 - 4.2 * ESP, 2.6, 0, 7); g.stroke(); }
   } else {
     g.beginPath(); g.ellipse(x, y, 4.6, 3.4, -0.35, 0, 7); g.fill();

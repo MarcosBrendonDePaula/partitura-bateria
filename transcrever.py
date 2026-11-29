@@ -229,9 +229,23 @@ def regras_pratos(notas, kit):
     for n in notas:
         if n["peca"] in ("kick", "snare"):
             apoio[n["batida"]].add(n["peca"])
+    # crash tocado como condução: >= 4 batidas no compasso em espaçamento regular
+    from collections import defaultdict as _dd
+    crash_comp = _dd(list)
+    for n in notas:
+        if n["peca"].startswith("crash"):
+            crash_comp[int(n["batida"] // 4)].append(n["batida"])
+    def regular(bs):
+        if len(bs) < 4:
+            return False
+        d = np.diff(sorted(bs))
+        return np.median(d) in (0.5, 1.0) and np.mean(np.isclose(d, np.median(d))) >= 0.6
+    conducao_crash = {c for c, bs in crash_comp.items() if regular(bs)}
     saem, crashes, ult_t = set(), 0, -9
     for k, n in enumerate(notas):
         if not n["peca"].startswith("crash"):
+            continue
+        if int(n["batida"] // 4) in conducao_crash:
             continue
         ok = bool(apoio.get(n["batida"])) or n["forca"] >= 0.8
         if ok and n["tempo"] - ult_t >= 0.4:
@@ -259,7 +273,21 @@ def regras_pratos(notas, kit):
     for n in notas:
         if (n["peca"], n["batida"]) not in vistos:
             vistos.add((n["peca"], n["batida"])); unicas.append(n)
+    # função: condução (parte de um padrão regular no compasso) ou ataque (isolada, com apoio/acento)
+    por_peca_comp = _dd(list)
+    for n in unicas:
+        if n["peca"].startswith(("hh", "ride", "crash")):
+            por_peca_comp[(n["peca"][:2], int(n["batida"] // 4))].append(n)
+    resumo = Counter()
+    for (fam, c), lista in por_peca_comp.items():
+        reg = len(lista) >= 4 and regular([n["batida"] for n in lista]) or (fam in ("hh", "ri") and len(lista) >= 4)
+        for n in lista:
+            n["funcao"] = "conducao" if reg else "ataque"
+        if reg:
+            resumo[{"hh": "chimbal", "ri": "ride", "cr": "crash"}[fam]] += 1
     print(f"  pratos: {crashes} crashes sem apoio removidos, {trocas} batidas de condução unificadas")
+    print("  condução por compasso: " + ", ".join(f"{k} {v}" for k, v in resumo.most_common()))
+    regras_pratos.resumo = dict(resumo)
     return unicas
 
 
@@ -529,6 +557,7 @@ def processar(nome, origem="melhor"):
     (saida / f"{rot}_bateria.json").write_text(json.dumps(
         {"musica": rot, "audio_drums": f"separado/{origem}/{nome}/drums.wav", "audio_mix": mix, "bpm": round(float(bpm), 2), "grade": [round(float(g), 4) for g in grade],
          "kit": kit, "kit_descricao": kitmod.descrever(perfis), "perfil": perfil_info,
+         "conducao": getattr(regras_pratos, "resumo", {}),
          "notas": notas}, ensure_ascii=False), encoding="utf-8")
     print(f"  -> partituras/{rot}_bateria.mid / .json")
 
