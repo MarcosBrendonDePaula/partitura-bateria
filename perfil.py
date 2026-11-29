@@ -74,8 +74,11 @@ def aprender(y, ataques, min_isol=0.06):
     return modelos, info
 
 
-def conferir(y, ataques, modelos, notas_kit):
-    """Retorna (ataques corrigidos, estatísticas)."""
+def conferir(y, ataques, modelos, notas_kit, fracas=None):
+    """Retorna (ataques corrigidos, estatísticas).
+    fracas: {peça: limiar} — batidas abaixo do limiar só ficam se o som for mesmo dessa peça."""
+    fracas = fracas or {}
+    fracas_ok, fracas_fora, ghost_tempos = 0, 0, set()
     pecas = list(modelos)
     T = np.stack([modelos[p] for p in pecas], axis=1)
     grupos = {}
@@ -92,6 +95,13 @@ def conferir(y, ataques, modelos, notas_kit):
             p, f = a[0], a[3]
             if p not in parte:
                 saida.append(tuple(a)); continue
+            if p in fracas and f < fracas[p]:
+                # batida fraca: precisa soar como esta peça (parcela relevante no som)
+                if parte[p] >= 0.25:
+                    fracas_ok += 1; ghost_tempos.add(round(a[2], 3)); saida.append(tuple(a))
+                else:
+                    fracas_fora += 1
+                continue
             # troca só entre TONS (pratos se sobrepõem e confundem a impressão digital),
             # e só para peças bem estudadas (>= 8 batidas de exemplo)
             alt = None
@@ -106,4 +116,5 @@ def conferir(y, ataques, modelos, notas_kit):
                 continue
             saida.append(tuple(a))
     saida.sort(key=lambda a: a[2])
-    return saida, {"trocas": trocas, "ecos": ecos}
+    return saida, {"trocas": trocas, "ecos": ecos, "fracas_ok": fracas_ok, "fracas_fora": fracas_fora,
+                   "ghost_tempos": ghost_tempos}

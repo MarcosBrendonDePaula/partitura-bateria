@@ -124,7 +124,8 @@ def processar(nome):
         else:
             for n in lista:
                 fora = (n["peca"], slot(n["batida"])) not in g["modelo"]
-                if fora and n["forca"] < FRACA and tipo == "igual" or (fora and n["forca"] < FRACA * 0.6):
+                # ghost notes são fracas e fora do groove de propósito: nunca removê-las
+                if not n.get("ghost") and (fora and n["forca"] < FRACA and tipo == "igual" or (fora and n["forca"] < FRACA * 0.6)):
                     removidas += 1
                     continue
                 limpas.append(n)

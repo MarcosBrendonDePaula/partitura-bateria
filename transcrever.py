@@ -21,6 +21,8 @@ import kit as kitmod
 SR = 44100
 HOP = 256
 
+LIMIAR_GHOST = 0.05   # caixa é detectada até aqui; abaixo do limiar normal precisa provar que é caixa
+
 # peça -> (nota GM, limiar relativo, intervalo mínimo entre batidas em s)
 PECAS = {
     "kick":  (36, 0.20, 0.07),
@@ -528,7 +530,8 @@ def processar(nome, origem="melhor"):
             continue
         y = carregar_mono(arq)
         trilhas[peca] = y
-        det = detectar_ataques(y, limiar, dist)
+        # caixa: ouve mais fundo para achar ghost notes; as fracas são conferidas depois pelo perfil
+        det = detectar_ataques(y, LIMIAR_GHOST if peca == "snare" else limiar, dist)
         if peca in kitmod.REGRAS:
             rot, perfil = kitmod.agrupar(peca, y, det)
             perfis.append(perfil)
@@ -545,8 +548,11 @@ def processar(nome, origem="melhor"):
     # estuda a bateria desta música e confere cada batida contra o estudo (automático)
     import perfil
     modelos, perfil_info = perfil.aprender(drums, ataques)
-    ataques, est = perfil.conferir(drums, ataques, modelos, {k: v["nota"] for k, v in kit.items()})
-    print(f"  perfil: {len(modelos)} peças estudadas, {est['trocas']} batidas trocadas de peça, {est['ecos']} ecos removidos")
+    ataques, est = perfil.conferir(drums, ataques, modelos, {k: v["nota"] for k, v in kit.items()},
+                                   fracas={"snare": PECAS["snare"][1]})
+    tempos_ghost = est.get("ghost_tempos", set())
+    print(f"  perfil: {len(modelos)} peças estudadas, {est['trocas']} batidas trocadas de peça, {est['ecos']} ecos removidos, "
+          f"caixa fraca: {est['fracas_ok']} confirmadas / {est['fracas_fora']} descartadas")
     score, tipo, off, grade, notas, rep, back = escolher_grade(ataques, grade)
     grade, ajustes = corrigir_fase(ataques, grade)
     grade = refinar_grade(ataques, grade)
@@ -595,6 +601,9 @@ def processar(nome, origem="melhor"):
             c = kitmod.caracteristicas(y, n["tempo"], prox - n["tempo"])
             if c:
                 n["som"] = [round(c["altura"], 2), round(c["brilho"], 2), round(c["decaimento"], 3)]
+    for n in notas:
+        if n["peca"] == "snare" and round(n["tempo"], 3) in tempos_ghost:
+            n["ghost"] = True
     import variacoes
     achados = variacoes.descobrir(notas, kit)
     for a in achados:
