@@ -567,5 +567,7 @@ if __name__ == "__main__":
     origem = "melhor"
     if args and args[0] == "--direto":
         origem, args = "direto", args[1:]
+    if "--tons" in args:                      # --tons N: número de tons informado pelo usuário
+        i = args.index("--tons"); kitmod.TONS_FORCADOS = int(args[i + 1]); del args[i:i + 2]
     for n in args or [p.name for p in Path("separado", origem).iterdir() if p.is_dir()]:
         processar(n, origem)

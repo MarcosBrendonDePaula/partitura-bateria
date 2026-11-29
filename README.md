@@ -124,6 +124,7 @@ pausas, quiálteras, sinal de repetição de compasso (%), acento nos ataques de
 |---|---|
 | `python gerar.py musica.mp3 [--nome x]` | **tudo**: separa, transcreve, verifica padrões, atualiza a lista |
 | `python gerar.py bateria.wav --so-bateria` | idem, para áudio que já é só bateria |
+| `python gerar.py x.mp3 --tons 4` | informa quantos tons a bateria tem (quando você sabe e a detecção errou) |
 | `python separar.py musicas/x.mp3` | só a separação → `separado/melhor/x/` |
 | `python bateria_direta.py bateria.wav x` | só o DrumSep num áudio de bateria → `separado/direto/x/` |
 | `python transcrever.py x` / `--direto x` | só a transcrição → `partituras/x_bateria.*` |
@@ -152,6 +153,8 @@ Rodar uma etapa de novo só refaz aquela etapa — útil ao ajustar parâmetros.
 ## Limitações conhecidas
 
 - Compasso assumido **4/4**.
+- Tons afinados muito próximos, bateria eletrônica, octobans ou timbales podem ser juntados pelo separador;
+  nesses casos informe a quantidade com `--tons N`.
 - O DrumSep separa só 3 tipos de prato (chimbal, ride, crash): **splash, china, cowbell** caem dentro deles.
 - **Chimbal com o pé** não é detectado; chimbal aberto é detectado de forma conservadora.
 - Sem partitura de referência não há medida de **acerto** — só de encaixe na grade (`medir.py`).

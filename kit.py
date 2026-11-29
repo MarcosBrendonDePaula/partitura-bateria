@@ -66,6 +66,9 @@ def caracteristicas(y, t, ate_proximo=0.40):
             "decaimento": float(np.log10(fim / ini + 1e-6))}
 
 
+TONS_FORCADOS = None   # definido por --tons N (o usuário conhece a bateria)
+
+
 def chimbal_aberto(y, ataques):
     """Chimbal aberto = batida que soa bem mais longa que o normal DESTA música.
     Usa z-score robusto (mediana/MAD) do decaimento, medido só até a próxima batida
@@ -135,8 +138,19 @@ def agrupar(trilha, y, ataques):
         ok = [(t, fo, c) for t, fo, c in ok if c]
         if not ok:
             return [], None
-        rot, centros = tons_por_picos([c["altura"] for _, _, c in ok])
-        rot, centros = validar_alternancia([t for t, _, _ in ok], rot, centros)
+        alturas = np.array([c["altura"] for _, _, c in ok])
+        if TONS_FORCADOS:
+            # número de tons informado pelo usuário: divide as alturas em k grupos (k-means 1D)
+            k = min(TONS_FORCADOS, len(alturas))
+            centros = np.quantile(alturas, np.linspace(0.1, 0.9, k))
+            for _ in range(50):
+                rot = np.argmin(np.abs(alturas[:, None] - centros[None]), axis=1)
+                centros = np.array([alturas[rot == j].mean() if np.any(rot == j) else centros[j] for j in range(k)])
+            centros = sorted(centros, reverse=True)                   # agudo -> grave
+            rot = np.argmin(np.abs(alturas[:, None] - np.array(centros)[None]), axis=1)
+        else:
+            rot, centros = tons_por_picos(alturas)
+            rot, centros = validar_alternancia([t for t, _, _ in ok], rot, centros)
         rotulados = [(t, fo, int(r)) for (t, fo, _), r in zip(ok, rot)]
         return _rotular("toms", rotulados, centros), {
             "trilha": "toms", "pecas": len(centros), "centros": [round(float(c), 2) for c in centros], "medida": "altura"}

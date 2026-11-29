@@ -27,6 +27,7 @@ def main():
     ap.add_argument("audio", help="arquivo de áudio (mp3, wav, flac...)")
     ap.add_argument("--so-bateria", action="store_true", help="o áudio já é só bateria (pula a separação)")
     ap.add_argument("--nome", help="nome curto para os arquivos de saída (padrão: derivado do arquivo)")
+    ap.add_argument("--tons", type=int, help="quantos tons a bateria tem, se você souber (senão o sistema detecta)")
     a = ap.parse_args()
     import os
     src_abs = Path(a.audio).resolve()
@@ -39,6 +40,8 @@ def main():
     nome = a.nome or nome_curto(src)
 
     import transcrever, padroes, gerar_lista  # noqa: F401  (gerar_lista roda ao importar)
+    import kit
+    kit.TONS_FORCADOS = a.tons
 
     if a.so_bateria:
         import bateria_direta
