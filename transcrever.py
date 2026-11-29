@@ -436,6 +436,11 @@ def processar(nome, origem="melhor"):
             kit[peca] = {"nota": nota, "y": pos, "x": x}
 
     ataques, tempos_flam = limpar_ataques(ataques)
+    # estuda a bateria desta música e confere cada batida contra o estudo (automático)
+    import perfil
+    modelos, perfil_info = perfil.aprender(drums, ataques)
+    ataques, est = perfil.conferir(drums, ataques, modelos, {k: v["nota"] for k, v in kit.items()})
+    print(f"  perfil: {len(modelos)} peças estudadas, {est['trocas']} batidas trocadas de peça, {est['ecos']} ecos removidos")
     score, tipo, off, grade, notas, rep, back = escolher_grade(ataques, grade)
     grade, ajustes = corrigir_fase(ataques, grade)
     grade = refinar_grade(ataques, grade)
@@ -461,7 +466,7 @@ def processar(nome, origem="melhor"):
     gerar_midi(notas, grade, saida / f"{rot}_bateria.mid")
     (saida / f"{rot}_bateria.json").write_text(json.dumps(
         {"musica": rot, "audio_drums": f"separado/{origem}/{nome}/drums.wav", "audio_mix": mix, "bpm": round(float(bpm), 2), "grade": [round(float(g), 4) for g in grade],
-         "kit": kit, "kit_descricao": kitmod.descrever(perfis),
+         "kit": kit, "kit_descricao": kitmod.descrever(perfis), "perfil": perfil_info,
          "notas": notas}, ensure_ascii=False), encoding="utf-8")
     print(f"  -> partituras/{rot}_bateria.mid / .json")
 
