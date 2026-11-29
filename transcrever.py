@@ -606,6 +606,18 @@ def processar(nome, origem="melhor"):
             n["ghost"] = True
     import variacoes
     achados = variacoes.descobrir(notas, kit)
+    # ghost note fica DENTRO do tempo: perto de uma subdivisão (até 20% de semicolcheia, mín. 18 ms)
+    g_arr = np.asarray(grade); fora_tempo = 0; ficam = []
+    for n in notas:
+        if n.get("ghost") and n.get("tempo") is not None:
+            i = int(np.clip(np.floor(n["batida"]), 0, len(g_arr) - 2)); ibi = g_arr[i + 1] - g_arr[i]
+            erro = abs(n["tempo"] - (g_arr[i] + (n["batida"] - i) * ibi))
+            if erro > max(0.018, 0.20 * ibi / 4):
+                fora_tempo += 1
+                continue
+        ficam.append(n)
+    notas = ficam
+    print(f"  ghost notes: {sum(1 for n in notas if n.get('ghost'))} no tempo, {fora_tempo} descartadas fora do tempo")
     for a in achados:
         if a["aceita"]:
             print(f"  variação descoberta: {a['peca']} -> {a['variacao']} ({a['batidas']} batidas; "

@@ -120,7 +120,7 @@ def descobrir(notas, kit):
                 if not sel:
                     continue
                 if nome == "ghost":
-                    n["ghost"] = True
+                    n["ghost"] = True          # (a checagem de tempo é feita depois, em transcrever)
                 else:
                     n["peca"] = nome
                     nota, ypos, x, _ = kitmod.GM[nome]
