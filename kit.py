@@ -1,0 +1,142 @@
+"""Descobre o kit de bateria de cada música.
+
+Cada trilha do DrumSep (toms, hh, crash, ...) pode conter várias peças físicas.
+Para cada ataque medimos características do som e agrupamos com Gaussian Mixture,
+escolhendo o número de peças pelo BIC (o modelo mais simples que explica bem os dados).
+
+  toms  -> 1..5 tons, separados pela altura (Hz)      -> ordenados do agudo ao grave
+  hh    -> fechado / aberto, separado pela duração do som
+  crash -> 1..2 pratos de ataque, separados pelo brilho (centroide espectral)
+  ride  -> corpo / cúpula (bell), separado pelo brilho
+"""
+import numpy as np
+from sklearn.mixture import GaussianMixture
+
+SR = 44100
+
+# como cada trilha pode se dividir
+REGRAS = {
+    "toms":  {"max": 5, "feat": ["altura"],           "ordem": "altura", "sep_min": 2.0},
+    "hh":    {"max": 2, "feat": ["decaimento", "brilho"], "ordem": "decaimento", "sep_min": 0.0},
+    "crash": {"max": 2, "feat": ["brilho"],           "ordem": "brilho", "sep_min": 0.0},
+    "ride":  {"max": 2, "feat": ["brilho", "decaimento"], "ordem": "brilho", "sep_min": 0.0},
+}
+
+# nota GM, posição na pauta (meios-espaços a partir da linha de cima), cabeça em x, nome
+GM = {
+    "kick":  (36, 7, False, "Bumbo"),
+    "snare": (38, 3, False, "Caixa"),
+    "hh_fechado": (42, -1, True, "Chimbal"),
+    "hh_aberto":  (46, -1, True, "Chimbal aberto"),
+    "ride":       (51, 0, True, "Ride"),
+    "ride_cupula": (53, 0, True, "Ride (cúpula)"),
+    "crash1": (49, -2, True, "Crash"),
+    "crash2": (57, -3, True, "Crash 2"),
+}
+# tons do agudo ao grave: (nota GM, posição)
+TONS_GM = [(50, 0), (48, 1), (47, 2), (45, 4), (43, 5), (41, 6)]
+
+
+def caracteristicas(y, t, ate_proximo=0.40):
+    """ate_proximo: tempo até o próximo ataque — o decaimento é medido só antes dele."""
+    i = int(t * SR)
+    curto = y[i + int(0.005 * SR): i + int(0.09 * SR)]
+    janela = max(0.05, min(0.40, ate_proximo * 0.9))
+    longo = y[i: i + int(janela * SR)]
+    if len(curto) < 512 or len(longo) < int(0.05 * SR):
+        return None
+    n = 16384
+    esp = np.abs(np.fft.rfft(curto * np.hanning(len(curto)), n=n))
+    f = np.fft.rfftfreq(n, 1 / SR)
+    faixa = (f >= 50) & (f <= 500)
+    altura = f[faixa][np.argmax(esp[faixa])]
+    brilho = float((f * esp).sum() / (esp.sum() + 1e-12))
+    env = np.abs(longo)
+    ini = env[: int(0.03 * SR)].mean() + 1e-9
+    # energia na metade final da janela, comparada ao ataque
+    fim = env[len(env) // 2:].mean()
+    return {"altura": 12 * np.log2(altura / 55.0),      # semitons acima de A1
+            "brilho": 12 * np.log2(max(brilho, 50) / 55.0),
+            "decaimento": float(np.log10(fim / ini + 1e-6))}
+
+
+def agrupar(trilha, y, ataques):
+    """Retorna (lista de (subpeça, t, força), perfil) para uma trilha."""
+    regra = REGRAS[trilha]
+    feats, ok = [], []
+    tempos = [t for t, _ in ataques] + [1e9]
+    for idx, (t, fo) in enumerate(ataques):
+        c = caracteristicas(y, t, tempos[idx + 1] - t)
+        if c:
+            feats.append([c[k] for k in regra["feat"]]); ok.append((t, fo, c))
+    if len(ok) < 6:
+        return _rotular(trilha, [(t, fo, 0) for t, fo, _ in ok], [0.0]), None
+    X = np.array(feats)
+    Xn = (X - X.mean(0)) / (X.std(0) + 1e-9)
+    melhor, bic_min = None, np.inf
+    for k in range(1, regra["max"] + 1):
+        if len(X) < k * 4:
+            break
+        gm = GaussianMixture(k, covariance_type="diag", n_init=3, random_state=0).fit(Xn)
+        rot = gm.predict(Xn)
+        cont = np.bincount(rot, minlength=k)
+        if k > 1 and cont.min() < max(3, 0.03 * len(X)):
+            continue                                  # grupo minúsculo = provável ruído
+        idx = regra["feat"].index(regra["ordem"])
+        centros = np.array([X[rot == j, idx].mean() for j in range(k)])
+        if k > 1 and np.min(np.diff(np.sort(centros))) < regra["sep_min"]:
+            continue                                  # peças distintas precisam soar diferente
+        bic = gm.bic(Xn)
+        if bic < bic_min - 10:                         # só aceita mais peças se melhorar de verdade
+            melhor, bic_min = (rot, centros), bic
+    rot, centros = melhor
+    ordem = list(np.argsort(-centros))                 # maior valor primeiro
+    # peças "especiais" (chimbal aberto, cúpula do ride) têm que ser minoria; senão não confia na divisão
+    if trilha in ("hh", "ride") and len(centros) == 2:
+        if np.sum(rot == ordem[0]) > 0.4 * len(rot):
+            rot = np.zeros_like(rot); centros = np.array([X[:, 0].mean()]); ordem = [0]
+    rank = {g: i for i, g in enumerate(ordem)}
+    rotulados = [(t, fo, rank[r]) for (t, fo, _), r in zip(ok, rot)]
+    return _rotular(trilha, rotulados, sorted(centros, reverse=True)), {
+        "trilha": trilha, "pecas": len(centros),
+        "centros": [round(float(c), 2) for c in sorted(centros, reverse=True)],
+        "medida": regra["ordem"]}
+
+
+def _rotular(trilha, rotulados, centros):
+    k = len(centros)
+    out = []
+    for t, fo, r in rotulados:
+        if trilha == "toms":
+            # espalha k tons pela tabela GM (agudo..grave)
+            idx = [0] if k == 1 else np.round(np.linspace(0, len(TONS_GM) - 1, k)).astype(int)
+            nome = f"tom{r + 1}"
+            nota, pos = TONS_GM[idx[r]]
+            out.append((nome, nota, t, fo, pos, False))
+        elif trilha == "hh":
+            nome = "hh_aberto" if (k == 2 and r == 0) else "hh_fechado"   # decaimento maior = aberto
+            nota, pos, x, _ = GM[nome]; out.append((nome, nota, t, fo, pos, x))
+        elif trilha == "crash":
+            nome = f"crash{r + 1}"
+            nota, pos, x, _ = GM[nome]; out.append((nome, nota, t, fo, pos, x))
+        elif trilha == "ride":
+            nome = "ride_cupula" if (k == 2 and r == 0) else "ride"       # mais brilhante = cúpula
+            nota, pos, x, _ = GM[nome]; out.append((nome, nota, t, fo, pos, x))
+    return out
+
+
+def descrever(perfis):
+    linhas = []
+    for p in perfis:
+        if not p:
+            continue
+        if p["trilha"] == "toms":
+            hz = [55 * 2 ** (c / 12) for c in p["centros"]]
+            linhas.append(f"{p['pecas']} tom(s): " + ", ".join(f"{h:.0f}Hz" for h in hz))
+        elif p["trilha"] == "hh":
+            linhas.append("chimbal fechado + aberto" if p["pecas"] == 2 else "chimbal (só fechado)")
+        elif p["trilha"] == "crash":
+            linhas.append(f"{p['pecas']} crash(es)")
+        elif p["trilha"] == "ride":
+            linhas.append("ride + cúpula" if p["pecas"] == 2 else "ride")
+    return "; ".join(linhas)

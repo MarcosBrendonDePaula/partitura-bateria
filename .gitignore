@@ -1,0 +1,21 @@
+# ambiente
+.venv/
+__pycache__/
+*.pyc
+
+# modelos (baixados automaticamente na primeira execução)
+modelos/
+
+# áudio e material protegido por direitos autorais — nunca versionar
+musicas/
+MUSICASVS_DIRETO/
+separado/
+apostilas/
+*.mp3
+*.wav
+*.flac
+*.pdf
+
+# saídas geradas (transcrições de músicas)
+partituras/
+faixas.js

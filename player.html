@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Player de Trilhas</title>
+<style>
+  :root { --bg:#14161a; --card:#1d2026; --line:#2c3038; --txt:#e6e8eb; --dim:#8a919c; --acc:#f2a33a; --solo:#3ab0f2; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:16px; margin:0 12px 0 0; }
+  select, button { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--dim); }
+  main { padding:20px 24px; max-width:1000px; }
+  .transporte { display:flex; align-items:center; gap:12px; margin-bottom:20px; }
+  #play { width:90px; background:var(--acc); color:#111; border:none; font-weight:600; }
+  #tempo { font-variant-numeric:tabular-nums; color:var(--dim); min-width:110px; }
+  #barra { flex:1; accent-color:var(--acc); }
+  .faixa { display:grid; grid-template-columns:150px 44px 44px 1fr 44px; gap:10px; align-items:center;
+           background:var(--card); border:1px solid var(--line); border-radius:8px; padding:9px 14px; margin-bottom:6px; }
+  .faixa.sub { margin-left:24px; }
+  .faixa .nome { font-weight:600; text-transform:capitalize; }
+  .faixa.mudo .nome { color:var(--dim); text-decoration:line-through; }
+  .faixa button { padding:5px 0; font-size:12px; }
+  .faixa .m.on { background:#c0392b; border-color:#c0392b; }
+  .faixa .s.on { background:var(--solo); border-color:var(--solo); color:#111; }
+  .faixa input { accent-color:var(--acc); width:100%; }
+  .vol { color:var(--dim); font-size:12px; text-align:right; }
+  .grupo { color:var(--dim); font-size:12px; text-transform:uppercase; letter-spacing:.08em; margin:14px 0 6px; }
+  .dica { color:var(--dim); font-size:12px; margin-top:20px; }
+  kbd { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:1px 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Player de Trilhas</h1>
+  <select id="musica"></select>
+  <button id="todos">Ouvir tudo</button>
+</header>
+<main>
+  <div class="transporte">
+    <button id="play">▶ Play</button>
+    <span id="tempo">0:00 / 0:00</span>
+    <input id="barra" type="range" min="0" max="1000" value="0">
+  </div>
+  <div id="faixas"></div>
+  <p class="dica"><kbd>Espaço</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> ±5s · <b>M</b> = mudo · <b>S</b> = solo (ouvir só essa)</p>
+</main>
+
+<script src="faixas.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const ctx = new AudioContext();
+let trilhas = [];          // {nome, sub, buffer, gain, mudo, solo, vol, el}
+let fontes = [];
+let tocando = false, inicioCtx = 0, posicao = 0, duracao = 0, versao = 0;
+
+const sel = $('#musica');
+const conjuntos = window.FAIXAS || {};
+for (const nome of Object.keys(conjuntos)) sel.add(new Option(nome, nome));
+sel.onchange = () => carregar(sel.value);
+
+if (location.protocol === 'file:')
+  $('#faixas').innerHTML = '<p class="dica">Abra pelo <b>abrir_player.bat</b> (precisa de servidor local para o Web Audio).</p>';
+
+const fmt = s => { s = Math.max(0, s|0); return `${(s/60)|0}:${String(s%60).padStart(2,'0')}`; };
+const agora = () => tocando ? posicao + ctx.currentTime - inicioCtx : posicao;
+
+async function carregar(nome) {
+  parar(); posicao = 0;
+  const minha = ++versao;
+  trilhas = [];
+  const box = $('#faixas'); box.innerHTML = '';
+  let grupoAtual = null;
+  const lista = conjuntos[nome] || [];
+  for (const caminho of lista) {
+    const partes = caminho.split('/');
+    const sub = partes.length > 4;
+    const grupo = sub ? partes.at(-2) : 'trilhas';
+    if (grupo !== grupoAtual) { grupoAtual = grupo; box.insertAdjacentHTML('beforeend', `<div class="grupo">${grupo}</div>`); }
+    const t = { nome: partes.at(-1).replace('.wav',''), sub, buffer: null, mudo: sub, solo: false, vol: 1,
+                gain: ctx.createGain() };
+    t.gain.connect(ctx.destination);
+    t.el = document.createElement('div');
+    t.el.className = 'faixa' + (sub ? ' sub' : '');
+    t.el.innerHTML = `<span class="nome">${t.nome}</span><button class="m">M</button><button class="s">S</button>
+                      <input type="range" min="0" max="100" value="100"><span class="vol">…</span>`;
+    t.el.querySelector('.m').onclick = () => { t.mudo = !t.mudo; aplicar(); };
+    t.el.querySelector('.s').onclick = () => { t.solo = !t.solo; aplicar(); };
+    t.el.querySelector('input').oninput = e => { t.vol = e.target.value/100; t.el.querySelector('.vol').textContent = e.target.value + '%'; aplicar(); };
+    box.appendChild(t.el);
+    trilhas.push(t);
+    t.caminho = caminho;
+  }
+  aplicar();
+  $('#play').disabled = true;
+  let prontas = 0;
+  $('#tempo').textContent = `carregando 0/${trilhas.length}`;
+  await Promise.all(trilhas.map(async t => {
+    const buf = await (await fetch(t.caminho)).arrayBuffer();
+    const dec = await ctx.decodeAudioData(buf);
+    if (minha !== versao) return;
+    t.buffer = dec;
+    t.el.querySelector('.vol').textContent = '100%';
+    $('#tempo').textContent = `carregando ${++prontas}/${trilhas.length}`;
+  }));
+  if (minha !== versao) return;
+  duracao = Math.max(...trilhas.map(t => t.buffer.duration));
+  $('#play').disabled = false;
+  atualizarTempo();
+}
+
+function aplicar() {
+  const algumSolo = trilhas.some(t => t.solo);
+  for (const t of trilhas) {
+    const ouve = algumSolo ? t.solo : !t.mudo;
+    t.gain.gain.setTargetAtTime(ouve ? t.vol : 0, ctx.currentTime, 0.015);
+    t.el.classList.toggle('mudo', !ouve);
+    t.el.querySelector('.m').classList.toggle('on', t.mudo);
+    t.el.querySelector('.s').classList.toggle('on', t.solo);
+  }
+}
+
+function tocar() {
+  if (!trilhas.length || trilhas.some(t => !t.buffer)) return;
+  ctx.resume();
+  if (posicao >= duracao) posicao = 0;
+  const quando = ctx.currentTime + 0.05;
+  fontes = trilhas.map(t => {
+    const src = ctx.createBufferSource();
+    src.buffer = t.buffer; src.connect(t.gain);
+    src.start(quando, posicao);
+    return src;
+  });
+  inicioCtx = quando; tocando = true;
+  $('#play').textContent = '❚❚ Pause';
+}
+function parar() {
+  if (tocando) posicao = agora();
+  fontes.forEach(f => { try { f.stop(); } catch {} });
+  fontes = []; tocando = false;
+  $('#play').textContent = '▶ Play';
+}
+function irPara(seg) {
+  const estava = tocando;
+  parar();
+  posicao = Math.min(Math.max(0, seg), duracao);
+  if (estava) tocar();
+  atualizarTempo();
+}
+function atualizarTempo() {
+  const p = agora();
+  if (tocando && p >= duracao) { parar(); posicao = duracao; }
+  $('#tempo').textContent = `${fmt(p)} / ${fmt(duracao)}`;
+  if (!arrastando && duracao) $('#barra').value = p / duracao * 1000;
+}
+setInterval(() => { if (duracao) atualizarTempo(); }, 200);
+
+let arrastando = false;
+$('#barra').oninput = () => { arrastando = true; };
+$('#barra').onchange = e => { arrastando = false; irPara(e.target.value/1000 * duracao); };
+$('#play').onclick = () => tocando ? parar() : tocar();
+$('#todos').onclick = () => { trilhas.forEach(t => { t.solo = false; t.mudo = t.sub; }); aplicar(); };
+document.onkeydown = e => {
+  if (e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space') { e.preventDefault(); tocando ? parar() : tocar(); }
+  if (e.code === 'ArrowRight') irPara(agora() + 5);
+  if (e.code === 'ArrowLeft')  irPara(agora() - 5);
+};
+
+if (location.protocol !== 'file:') {
+  if (sel.options.length) carregar(sel.value);
+  else $('#faixas').innerHTML = '<p class="dica">Nenhuma faixa encontrada. Rode <code>python gerar_lista.py</code>.</p>';
+}
+</script>
+</body>
+</html>

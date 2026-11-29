@@ -1,0 +1,11 @@
+# PyTorch com CUDA: instale antes, pelo índice da NVIDIA, ex.:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+demucs
+audio-separator[gpu]
+audioread
+librosa
+soundfile
+numpy
+scipy
+scikit-learn
+mido

@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Partitura de Bateria</title>
+<style>
+  :root { --bg:#f4f1ea; --papel:#fffdf8; --tinta:#1b1b1b; --dim:#8a857a; --acc:#e07a1f; --linha:#d8d2c4; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--tinta); }
+  header { position:sticky; top:0; z-index:2; background:#1d2026; color:#eee; padding:12px 20px;
+           display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:15px; margin:0 8px 0 0; }
+  select, button, label { font:inherit; }
+  select, button { background:#2a2e36; color:#eee; border:1px solid #3a3f48; border-radius:6px; padding:6px 12px; cursor:pointer; }
+  #play { background:var(--acc); color:#111; border:none; font-weight:600; width:90px; }
+  #tempo { font-variant-numeric:tabular-nums; color:#aaa; min-width:210px; }
+  #barra { flex:1; min-width:160px; accent-color:var(--acc); }
+  .mix { display:flex; gap:14px; align-items:center; color:#bbb; font-size:12px; }
+  .mix input { width:80px; accent-color:var(--acc); vertical-align:middle; }
+  #info { color:#aaa; font-size:12px; }
+  main { padding:20px; display:flex; justify-content:center; }
+  canvas { background:var(--papel); box-shadow:0 2px 12px rgba(0,0,0,.08); border-radius:4px; cursor:pointer; }
+  .legenda { color:var(--dim); font-size:12px; text-align:center; padding:0 0 30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Partitura de Bateria</h1>
+  <select id="musica"></select>
+  <select id="versao"><option value="_limpo">limpa (padrões)</option><option value="">bruta</option></select>
+  <button id="play" disabled>▶ Play</button>
+  <span id="tempo">—</span>
+  <input id="barra" type="range" min="0" max="1000" value="0">
+  <div class="mix">
+    <label>música <input id="vMix" type="range" min="0" max="100" value="70"></label>
+    <label>bateria <input id="vDrums" type="range" min="0" max="100" value="60"></label>
+    <label><input id="seguir" type="checkbox" checked> seguir</label>
+  </div>
+  <span id="info"></span>
+</header>
+<main><canvas id="cv"></canvas></main>
+<p class="legenda">Clique num compasso para pular até ele · <b>Espaço</b> play/pause · compassos com fundo vermelho = quebra de padrão</p>
+
+<script src="faixas.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const cv = $('#cv'), g = cv.getContext('2d');
+
+// posição vertical (em meios-espaços a partir da 1ª linha de cima) e tipo de cabeça
+const PECA = {
+  crash: { y: -2, x: true,  nome: 'Crash' },
+  ride:  { y: -1, x: true,  nome: 'Ride' },
+  hh:    { y: -1, x: true,  nome: 'Chimbal' },
+  toms:      { y:  1, x: false, nome: 'Tom' },
+  tom_agudo: { y:  0, x: false, nome: 'Tom agudo' },
+  tom_medio: { y:  1, x: false, nome: 'Tom médio' },
+  surdo:     { y:  5, x: false, nome: 'Surdo' },
+  snare: { y:  3, x: false, nome: 'Caixa' },
+  kick:  { y:  7, x: false, nome: 'Bumbo' },
+};
+const COMP_POR_LINHA = 4, ESP = 9, MARGEM = 40, ALT_SIS = 120, TOPO = 50;
+
+let dados = null, quebras = new Set(), buffers = {}, gains = {}, fontes = [];
+let tocando = false, inicioCtx = 0, posicao = 0, duracao = 0, versaoCarga = 0;
+let largura = 1100, larguraComp = 0;
+
+const sel = $('#musica');
+(window.PARTITURAS || []).forEach(n => sel.add(new Option(n, n)));
+sel.onchange = $('#versao').onchange = () => carregar();
+
+const ajustarVol = () => {
+  if (buffers.mix) buffers.mix.volume = $('#vMix').value / 100;
+  if (buffers.drums) buffers.drums.volume = $('#vDrums').value / 100;
+  else if (buffers.mix) buffers.mix.volume = $('#vDrums').value / 100;
+};
+$('#vMix').oninput = $('#vDrums').oninput = ajustarVol; ajustarVol();
+
+function carregarDados(chave) {
+  return new Promise((ok, erro) => {
+    if (window.PART?.[chave]) return ok(window.PART[chave]);
+    const sc = document.createElement('script');
+    sc.src = `partituras/${chave}.js?${Date.now()}`;
+    sc.onload = () => window.PART?.[chave] ? ok(window.PART[chave]) : erro();
+    sc.onerror = erro;
+    document.head.appendChild(sc);
+  });
+}
+// <audio> funciona em file:// (Web Audio + fetch não)
+function buscarAudio(url) {
+  return new Promise((ok, erro) => {
+    const a = new Audio(); a.preload = 'auto'; a.src = url;
+    a.oncanplaythrough = () => ok(a); a.onerror = () => erro(new Error(url));
+  });
+}
+
+async function carregar() {
+  parar(); posicao = 0;
+  const minha = ++versaoCarga, nome = sel.value;
+  $('#play').disabled = true; $('#tempo').textContent = 'carregando…';
+  const suf = $('#versao').value;
+  dados = await carregarDados(`${nome}_bateria${suf}`).catch(() => carregarDados(`${nome}_bateria`));
+  quebras = new Set(Object.entries(dados.compassos || {}).filter(([, t]) => t === 'QUEBRA').map(([c]) => +c));
+  $('#info').textContent = `${dados.notas.length} notas · ~${Math.round(dados.bpm)} BPM` +
+    (dados.kit_descricao ? ` · kit: ${dados.kit_descricao}` : '');
+  desenhar();
+  const urlDrums = dados.audio_drums || `separado/melhor/${nome}/drums.wav`;
+  const urlMix = dados.audio_drums ? dados.audio_mix : `musicas/${nome}.mp3`;
+  const [drums, mix0] = await Promise.all([
+    buscarAudio(urlDrums),
+    urlMix ? buscarAudio(urlMix).catch(() => null) : Promise.resolve(null),
+  ]);
+  // sem a música completa: a própria bateria vira o relógio mestre
+  const mix = mix0 || drums;
+  $('#vMix').disabled = !mix0;
+  if (minha !== versaoCarga) return;
+  Object.values(buffers).forEach(a => { a.pause(); a.src = ''; });
+  buffers = mix0 ? { mix, drums } : { mix: drums }; ajustarVol();
+  duracao = mix.duration;
+  $('#play').disabled = false; atualizar();
+}
+
+// ---------- tempo <-> batida ----------
+function batidaEm(t) {
+  const gr = dados.grade; let lo = 0, hi = gr.length - 1;
+  if (t <= gr[0]) return (t - gr[0]) / (gr[1] - gr[0]);
+  if (t >= gr[hi]) return hi + (t - gr[hi]) / (gr[hi] - gr[hi - 1]);
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; (gr[m] <= t) ? lo = m : hi = m; }
+  return lo + (t - gr[lo]) / (gr[lo + 1] - gr[lo]);
+}
+function tempoDe(b) {
+  const gr = dados.grade, i = Math.max(0, Math.min(gr.length - 2, Math.floor(b)));
+  return gr[i] + (b - i) * (gr[i + 1] - gr[i]);
+}
+
+// ---------- andamento ----------
+function bpmTempo(i) {            // BPM da batida i (mediana local de 3 intervalos, menos ruído)
+  const gr = dados.grade, ib = [];
+  for (let k = i - 1; k <= i + 1; k++) if (k >= 0 && k + 1 < gr.length) ib.push(gr[k + 1] - gr[k]);
+  ib.sort((a, b) => a - b);
+  return 60 / ib[ib.length >> 1];
+}
+function bpmCompasso(c) {
+  const gr = dados.grade, a = c * 4, b = Math.min(a + 4, gr.length - 1);
+  return b > a ? 60 * (b - a) / (gr[b] - gr[a]) : null;
+}
+
+// ---------- desenho ----------
+function nCompassos() { return Math.ceil(dados.grade.length / 4); }
+function posComp(c) {
+  const linha = Math.floor(c / COMP_POR_LINHA), col = c % COMP_POR_LINHA;
+  return { x: MARGEM + 40 + col * larguraComp, y: TOPO + linha * ALT_SIS };
+}
+function desenhar() {
+  largura = Math.min(1200, window.innerWidth - 40);
+  larguraComp = (largura - MARGEM * 2 - 40) / COMP_POR_LINHA;
+  const linhas = Math.ceil(nCompassos() / COMP_POR_LINHA);
+  const dpr = devicePixelRatio || 1, altura = TOPO + linhas * ALT_SIS + 20;
+  cv.width = largura * dpr; cv.height = altura * dpr;
+  cv.style.width = largura + 'px'; cv.style.height = altura + 'px';
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#fffdf8'; g.fillRect(0, 0, largura, altura);
+
+  const porComp = {};
+  for (const n of dados.notas) (porComp[Math.floor(n.batida / 4)] ||= []).push(n);
+  // sinal de repetição: compasso idêntico ao anterior (mesmas peças nas mesmas posições)
+  // na versão limpa, aceita 1 diferença se for uma nota fraca (provável ruído de detecção)
+  const chave = n => `${n.peca}@${((n.batida % 4) * 12).toFixed(0)}`;
+  const mapa = c => new Map((porComp[c] || []).map(n => [chave(n), n.forca]));
+  const tolerante = $('#versao').value === '_limpo';
+  const igual = (a, b) => {
+    if (!a.size || !b.size) return false;
+    const dif = [...a].filter(([k]) => !b.has(k)).map(([, f]) => f)
+      .concat([...b].filter(([k]) => !a.has(k)).map(([, f]) => f));
+    return dif.length === 0 || (tolerante && dif.length === 1 && dif[0] < 0.4);
+  };
+  const repete = {};
+  let ref = mapa(0);                    // compara com o último compasso escrito por extenso
+  for (let c = 1; c < nCompassos(); c++) {
+    const m = mapa(c);
+    if (igual(m, ref)) repete[c] = (repete[c - 1] || 1) + 1;   // nº da repetição (2, 3, ...)
+    else ref = m;
+  }
+
+  // marcações de andamento: no início e quando o BPM do compasso muda >= 3%
+  let ultimoBpm = null;
+  for (let c = 0; c < nCompassos(); c++) {
+    const bpm = bpmCompasso(c);
+    if (bpm && (ultimoBpm === null || Math.abs(bpm - ultimoBpm) / ultimoBpm >= 0.03)) {
+      const { x, y } = posComp(c);
+      g.font = 'bold 11px system-ui'; g.fillStyle = '#7a4a12';
+      g.fillText(`♩ = ${Math.round(bpm)}`, x + 4, y - 4.4 * ESP);
+      ultimoBpm = bpm;
+    }
+  }
+  for (let c = 0; c < nCompassos(); c++) {
+    const { x, y } = posComp(c);
+    if (quebras.has(c)) { g.fillStyle = 'rgba(220,60,40,.07)'; g.fillRect(x, y - 2 * ESP, larguraComp, 8 * ESP); }
+    // pauta
+    g.strokeStyle = '#bdb6a6'; g.lineWidth = 1;
+    for (let l = 0; l < 5; l++) { g.beginPath(); g.moveTo(x, y + l * ESP); g.lineTo(x + larguraComp, y + l * ESP); g.stroke(); }
+    g.strokeStyle = '#555'; g.beginPath(); g.moveTo(x + larguraComp, y); g.lineTo(x + larguraComp, y + 4 * ESP); g.stroke();
+    if (c % COMP_POR_LINHA === 0) {
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 4 * ESP); g.stroke();
+      g.fillStyle = '#333'; g.fillRect(x - 28, y + ESP, 3, 2 * ESP); g.fillRect(x - 22, y + ESP, 3, 2 * ESP); // clave de percussão
+      g.fillStyle = '#999'; g.font = '10px system-ui'; g.fillText(c + 1, x, y - 2 * ESP - 4);
+    }
+    // notas
+    if (repete[c]) simile(x, y, repete[c]);
+    else desenharCompasso(porComp[c] || [], c, x, y);
+  }
+}
+function xNota(b, x) { return x + 8 + ((b % 4) / 4) * (larguraComp - 16); }
+// ---------- escrita como na apostila: 2 vozes, notas ligadas por tempo ----------
+const PES = new Set(['kick', 'hh_pe']);
+function infoPeca(n) {
+  const k = dados.kit?.[n.peca];
+  return k ? { y: k.y, x: k.x } : (PECA[n.peca] || PECA.toms);
+}
+function desenharCompasso(notas, c, x0, y0) {
+  for (const pes of [false, true]) {
+    const voz = notas.filter(n => PES.has(n.peca) === pes);
+    for (let t = 0; t < 4; t++) {
+      const ini = c * 4 + t;
+      const doTempo = voz.filter(n => n.batida >= ini - 1e-6 && n.batida < ini + 1 - 1e-6);
+      desenharTempo(doTempo, ini, x0, y0, pes);
+    }
+  }
+}
+function desenharTempo(notas, ini, x0, y0, pes) {
+  const cor = 'rgba(27,27,27,.92)';
+  g.strokeStyle = g.fillStyle = cor;
+  const xT = b => xNota(b, x0);
+  if (!notas.length) {
+    if (!pes) pausa(1, xT(ini + 0.35), y0);               // pausa de semínima na voz de cima
+    return;
+  }
+  // agrupa notas simultâneas (acorde = uma haste)
+  const grupos = [];
+  for (const n of notas.sort((a, b) => a.batida - b.batida)) {
+    const f = +(n.batida - ini).toFixed(3);
+    const ult = grupos.at(-1);
+    if (ult && Math.abs(ult.f - f) < 0.02) ult.notas.push(n); else grupos.push({ f, notas: [n] });
+  }
+  // divisão escolhida pelo transcritor para este tempo (4 semicolcheia, 3 tercina, 6 sextina, 8 fusa)
+  const div = Math.max(...notas.map(n => n.div || 4));
+  const quialtera = (div === 3 || div === 6) && grupos.some(gr => Math.abs(gr.f * 4 - Math.round(gr.f * 4)) > 0.02);
+  const tercina = quialtera;
+  // duração de cada grupo = até o próximo (ou fim do tempo)
+  grupos.forEach((gr, i) => gr.dur = (grupos[i + 1]?.f ?? 1) - gr.f);
+  // pausa antes da primeira nota
+  if (grupos[0].f > 0.01 && !pes) pausa(grupos[0].f, xT(ini) + 2, y0);
+  if (grupos[0].f > 0.01 && pes) pausa(grupos[0].f, xT(ini) + 2, y0 + 2 * ESP);
+
+  // desenha cabeças e calcula hastes
+  const hastes = grupos.map(gr => {
+    const x = xT(ini + gr.f);
+    let ys = [];
+    for (const n of gr.notas) {
+      const p = infoPeca(n), y = y0 + p.y * ESP / 2;
+      cabeca(n, p, x, y, y0); ys.push(y);
+    }
+    const sx = pes ? x - 4 : x + 4;
+    const fim = pes ? Math.max(...ys) + 3.3 * ESP : Math.min(Math.min(...ys) - 3.3 * ESP, y0 - 3 * ESP);
+    return { sx, ini: pes ? Math.min(...ys) : Math.max(...ys), fim, dur: gr.dur };
+  });
+  // alinha as pontas das hastes do grupo (barra reta)
+  const ponta = pes ? Math.max(...hastes.map(h => h.fim)) : Math.min(...hastes.map(h => h.fim));
+  g.lineWidth = 1.1;
+  for (const h of hastes) { g.beginPath(); g.moveTo(h.sx, h.ini); g.lineTo(h.sx, ponta); g.stroke(); }
+
+  const nBarras = d => quialtera ? (d <= 0.17 ? 2 : d <= 0.34 ? 1 : 0)
+                                  : (d <= 0.13 ? 3 : d <= 0.26 ? 2 : d <= 0.76 ? 1 : 0);
+  const dir = pes ? -1 : 1;                         // barras secundárias vão para dentro
+  if (hastes.length === 1) {
+    const h = hastes[0], nb = nBarras(h.dur);
+    for (let k = 0; k < nb; k++) bandeirola(h.sx, ponta + dir * k * 5, pes);
+    if (Math.abs(h.dur - 0.75) < 0.02 || Math.abs(h.dur - 0.375) < 0.02) ponto(h.sx + 6, y0);
+  } else {
+    // barra principal ligando todo o tempo
+    barra(hastes[0].sx, hastes.at(-1).sx, ponta);
+    // barras secundárias (semicolcheias)
+    for (let i = 0; i < hastes.length; i++) {
+      if (nBarras(hastes[i].dur) < 2) continue;
+      const viz = (i + 1 < hastes.length && nBarras(hastes[i + 1].dur) >= 2) ? i + 1 : -1;
+      if (viz > 0) barra(hastes[i].sx, hastes[viz].sx, ponta + dir * 5);
+      else if (!(i > 0 && nBarras(hastes[i - 1].dur) >= 2)) {
+        const lado = i === hastes.length - 1 ? -1 : 1;  // toco curto
+        barra(hastes[i].sx, hastes[i].sx + lado * 7, ponta + dir * 5);
+      }
+    }
+    // barras terciárias (fusas)
+    for (let i = 0; i + 1 < hastes.length; i++)
+      if (nBarras(hastes[i].dur) >= 3 && nBarras(hastes[i + 1].dur) >= 3) barra(hastes[i].sx, hastes[i + 1].sx, ponta + dir * 10);
+    // pontos de aumento (colcheia pontuada)
+    hastes.forEach((h, i) => { if (Math.abs(h.dur - 0.75) < 0.02) ponto(h.sx + 6, y0); });
+  }
+  if (tercina) {
+    g.font = 'italic 10px serif'; g.fillStyle = cor;
+    g.fillText(String(div), (hastes[0].sx + hastes.at(-1).sx) / 2 - 3, ponta - dir * 6 + (pes ? 10 : 0));
+  }
+}
+function cabeca(n, p, x, y, y0) {
+  const a = 0.45 + 0.55 * n.forca;
+  g.strokeStyle = g.fillStyle = `rgba(27,27,27,${a})`; g.lineWidth = 1.4;
+  if (p.x) {
+    const r = 3.6;
+    g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); g.stroke();
+    if (n.peca.startsWith('ride')) { g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.stroke(); }
+    if (n.peca === 'hh_aberto') { g.beginPath(); g.arc(x, y0 - 4.2 * ESP, 2.6, 0, 7); g.stroke(); }
+  } else {
+    g.beginPath(); g.ellipse(x, y, 4.6, 3.4, -0.35, 0, 7); g.fill();
+  }
+  g.strokeStyle = '#999'; g.lineWidth = 1;
+  for (let ly = y0 - ESP; ly >= y - 1; ly -= ESP) { g.beginPath(); g.moveTo(x - 7, ly); g.lineTo(x + 7, ly); g.stroke(); }
+  for (let ly = y0 + 5 * ESP; ly <= y + 1; ly += ESP) { g.beginPath(); g.moveTo(x - 7, ly); g.lineTo(x + 7, ly); g.stroke(); }
+  g.strokeStyle = g.fillStyle = 'rgba(27,27,27,.92)';
+}
+function simile(x, y0, n) {
+  // sinal de "repete o compasso anterior": barra diagonal com dois pontos
+  const cx = x + larguraComp / 2, cy = y0 + 2 * ESP;
+  g.fillStyle = g.strokeStyle = 'rgba(27,27,27,.9)';
+  g.save(); g.translate(cx, cy); g.rotate(-0.95);
+  g.fillRect(-ESP * 1.6, -2.2, ESP * 3.2, 4.4); g.restore();
+  g.beginPath(); g.arc(cx - ESP * 0.9, cy - ESP * 0.75, 2.6, 0, 7); g.fill();
+  g.beginPath(); g.arc(cx + ESP * 0.9, cy + ESP * 0.75, 2.6, 0, 7); g.fill();
+  g.font = '10px system-ui'; g.fillStyle = '#999';
+  g.fillText(n, cx - 3, y0 - 2 * ESP);
+}
+function barra(xa, xb, y) { g.fillRect(Math.min(xa, xb) - 0.5, y - 1.5, Math.abs(xb - xa) + 1, 3.2); }
+function bandeirola(x, y, pes) {
+  g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y);
+  g.quadraticCurveTo(x + 8, y + (pes ? -6 : 6), x + 6, y + (pes ? -12 : 12)); g.stroke(); g.lineWidth = 1.1;
+}
+function ponto(x, y0) { g.beginPath(); g.arc(x, y0 + 3.5 * ESP, 1.6, 0, 7); g.fill(); }
+function pausa(dur, x, y) {
+  g.font = '22px "Segoe UI Symbol", "Noto Music", serif'; g.fillStyle = 'rgba(27,27,27,.75)';
+  const sym = dur >= 0.99 ? '\u{1D13D}' : dur >= 0.49 ? '\u{1D13E}' : '\u{1D13F}';
+  g.fillText(sym, x, y + 2.6 * ESP);
+}
+
+// ---------- cursor (overlay) ----------
+const over = document.createElement('canvas');
+over.style.cssText = 'position:absolute;pointer-events:none;background:transparent;box-shadow:none';
+document.body.appendChild(over);
+const og = over.getContext('2d');
+function desenharCursor() {
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  if (over.width !== cv.width || over.height !== cv.height) {
+    over.width = cv.width; over.height = cv.height;
+    over.style.width = cv.style.width; over.style.height = cv.style.height;
+  }
+  over.style.left = (r.left + scrollX) + 'px'; over.style.top = (r.top + scrollY) + 'px';
+  og.setTransform(dpr, 0, 0, dpr, 0, 0); og.clearRect(0, 0, largura, cv.height);
+  if (!dados) return;
+  const b = batidaEm(agora()); if (b < 0) return;
+  const c = Math.floor(b / 4), { x, y } = posComp(c);
+  og.fillStyle = 'rgba(224,122,31,.10)'; og.fillRect(x, y - 3 * ESP, larguraComp, 10 * ESP);
+  const cx = xNota(b, x);
+  og.fillStyle = '#e07a1f'; og.fillRect(cx - 1, y - 3 * ESP, 2, 9 * ESP);
+  if ($('#seguir').checked && tocando) {
+    const topo = r.top + scrollY + y - 3 * ESP, alvo = topo - innerHeight * 0.35;
+    if (Math.abs(scrollY - alvo) > ALT_SIS * 0.8) scrollTo({ top: alvo, behavior: 'smooth' });
+  }
+}
+
+// ---------- transporte (a música é o relógio mestre; a bateria segue) ----------
+const agora = () => buffers.mix ? buffers.mix.currentTime : posicao;
+const fmt = s => { s = Math.max(0, s | 0); return `${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`; };
+function tocar() {
+  if (!buffers.mix) return;
+  if (buffers.mix.ended) buffers.mix.currentTime = 0;
+  if (buffers.drums) buffers.drums.currentTime = buffers.mix.currentTime;
+  Object.values(buffers).forEach(a => a.play());
+  tocando = true; $('#play').textContent = '❚❚ Pause';
+}
+function parar() {
+  Object.values(buffers).forEach(a => a.pause());
+  tocando = false; $('#play').textContent = '▶ Play';
+}
+function irPara(t) {
+  t = Math.max(0, Math.min(duracao, t));
+  Object.values(buffers).forEach(a => a.currentTime = t);
+  atualizar();
+}
+// corrige só desvios grandes (corrigir sempre causa engasgos)
+setInterval(() => {
+  if (tocando && buffers.drums && Math.abs(buffers.drums.currentTime - buffers.mix.currentTime) > 0.12)
+    buffers.drums.currentTime = buffers.mix.currentTime;
+  if (tocando && buffers.mix.ended) parar();
+}, 1000);
+let arrastando = false;
+function atualizar() {
+  const p = agora();
+  const bt = dados ? batidaEm(p) : 0;
+  $('#tempo').textContent = `${fmt(p)} / ${fmt(duracao)}` + (dados ? ` · comp. ${Math.max(1, Math.floor(bt / 4) + 1)}` +
+    ` · ♩ ${Math.round(bpmTempo(Math.max(0, Math.min(dados.grade.length - 2, Math.floor(bt)))))}` : '');
+  if (!arrastando && duracao) $('#barra').value = p / duracao * 1000;
+}
+(function loop() { if (dados) { atualizar(); desenharCursor(); } requestAnimationFrame(loop); })();
+
+$('#play').onclick = () => tocando ? parar() : tocar();
+$('#barra').oninput = () => arrastando = true;
+$('#barra').onchange = e => { arrastando = false; irPara(e.target.value / 1000 * duracao); };
+cv.onclick = e => {
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const linha = Math.floor((my - TOPO + 3 * ESP) / ALT_SIS), col = Math.floor((mx - MARGEM - 40) / larguraComp);
+  if (col < 0 || col >= COMP_POR_LINHA || linha < 0) return;
+  irPara(tempoDe((linha * COMP_POR_LINHA + col) * 4));
+};
+document.onkeydown = e => {
+  if (e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space') { e.preventDefault(); tocando ? parar() : tocar(); }
+  if (e.code === 'ArrowRight') irPara(agora() + 5);
+  if (e.code === 'ArrowLeft') irPara(agora() - 5);
+};
+addEventListener('resize', () => dados && desenhar());
+
+if (sel.options.length) carregar();
+</script>
+</body>
+</html>
