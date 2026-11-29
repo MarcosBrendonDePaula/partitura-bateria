@@ -16,7 +16,7 @@ SR = 44100
 
 # como cada trilha pode se dividir
 REGRAS = {
-    "toms":  {"max": 5, "feat": ["altura"],           "ordem": "altura", "sep_min": 2.0},
+    "toms":  {"max": 5, "feat": ["altura"],           "ordem": "altura", "sep_min": 1.3},
     "hh":    {"max": 2, "feat": ["decaimento", "brilho"], "ordem": "decaimento", "sep_min": 0.0},
     "crash": {"max": 2, "feat": ["brilho"],           "ordem": "brilho", "sep_min": 0.0},
     "ride":  {"max": 2, "feat": ["brilho", "decaimento"], "ordem": "brilho", "sep_min": 0.0},
@@ -50,6 +50,12 @@ def caracteristicas(y, t, ate_proximo=0.40):
     f = np.fft.rfftfreq(n, 1 / SR)
     faixa = (f >= 50) & (f <= 500)
     altura = f[faixa][np.argmax(esp[faixa])]
+    # altura mais confiável: YIN na parte sustentada (40 ms em diante), onde o vazamento do bumbo pesa menos
+    sust = y[i + int(0.04 * SR): i + int(max(0.09, min(0.35, ate_proximo - 0.01)) * SR)]
+    if len(sust) >= 2048:
+        import librosa
+        f0 = librosa.yin(sust, fmin=50, fmax=400, sr=SR, frame_length=2048)
+        altura = float(np.median(f0))
     brilho = float((f * esp).sum() / (esp.sum() + 1e-12))
     env = np.abs(longo)
     ini = env[: int(0.03 * SR)].mean() + 1e-9
@@ -77,8 +83,63 @@ def chimbal_aberto(y, ataques):
     return [d is not None and (d - med) / mad > 2.5 and d > -0.6 for d in dec]
 
 
+def tons_por_picos(alturas, max_tons=5, sep=1.0):
+    """Cada tambor é afinado numa nota: conta os picos do histograma de alturas (em semitons)."""
+    from scipy.ndimage import gaussian_filter1d
+    from scipy.signal import find_peaks
+    a = np.asarray(alturas)
+    bins = np.arange(a.min() - 2, a.max() + 2, 0.1)
+    h, _ = np.histogram(a, bins=bins)
+    hs = gaussian_filter1d(h.astype(float), 2.5)        # suaviza ~0.25 semitom (tons podem estar a ~1 semitom)
+    picos, prop = find_peaks(hs, prominence=hs.max() * 0.08, distance=int(sep / 0.1))
+    picos = picos[np.argsort(-prop["prominences"])][:max_tons]
+    # pico precisa juntar batidas suficientes
+    centros = sorted((bins[p] + 0.05 for p in picos), reverse=True)
+    rot = np.argmin(np.abs(a[:, None] - np.array(centros)[None]), axis=1)
+    cont = np.bincount(rot, minlength=len(centros))
+    centros = [c for c, k in zip(centros, cont) if k >= max(3, 0.03 * len(a))] or [float(np.median(a))]
+    rot = np.argmin(np.abs(a[:, None] - np.array(centros)[None]), axis=1)
+    return rot, centros
+
+
+def validar_alternancia(tempos, rot, centros, janela=0.35):
+    """Dois tons vizinhos só são tambores diferentes se o baterista alterna entre eles
+    em batidas seguidas (viradas/padrões). Senão, é o mesmo tambor variando — junta."""
+    rot = np.array(rot); centros = list(centros)
+    while len(centros) > 1:
+        juntou = False
+        for a in range(len(centros) - 1):
+            b = a + 1
+            if centros[a] - centros[b] >= 2.5:        # bem distantes: claramente diferentes
+                continue
+            trans = sum(1 for i in range(len(tempos) - 1)
+                        if tempos[i + 1] - tempos[i] < janela and {rot[i], rot[i + 1]} == {a, b})
+            envolv = sum(1 for i in range(len(tempos) - 1)
+                         if tempos[i + 1] - tempos[i] < janela and (rot[i] in (a, b) or rot[i + 1] in (a, b)))
+            if envolv == 0 or trans / envolv < 0.15:
+                n_a, n_b = np.sum(rot == a), np.sum(rot == b)
+                centros[a] = (centros[a] * n_a + centros[b] * n_b) / max(1, n_a + n_b)
+                rot[rot == b] = a; rot[rot > b] -= 1; del centros[b]
+                juntou = True
+                break
+        if not juntou:
+            break
+    return rot, centros
+
+
 def agrupar(trilha, y, ataques):
     """Retorna (lista de (subpeça, t, força), perfil) para uma trilha."""
+    if trilha == "toms":
+        tempos = [t for t, _ in ataques] + [1e9]
+        ok = [(t, fo, caracteristicas(y, t, tempos[i + 1] - t)) for i, (t, fo) in enumerate(ataques)]
+        ok = [(t, fo, c) for t, fo, c in ok if c]
+        if not ok:
+            return [], None
+        rot, centros = tons_por_picos([c["altura"] for _, _, c in ok])
+        rot, centros = validar_alternancia([t for t, _, _ in ok], rot, centros)
+        rotulados = [(t, fo, int(r)) for (t, fo, _), r in zip(ok, rot)]
+        return _rotular("toms", rotulados, centros), {
+            "trilha": "toms", "pecas": len(centros), "centros": [round(float(c), 2) for c in centros], "medida": "altura"}
     if trilha == "hh":
         aberto = chimbal_aberto(y, ataques)
         out = []
