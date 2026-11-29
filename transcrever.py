@@ -220,6 +220,49 @@ def limpar_ataques(ataques, janela=0.035):
     return [(p, n, t, f) for p, n, t, f, _ in at], {round(t, 4) for p, n, t, f, fl in at if fl}
 
 
+def regras_pratos(notas, kit):
+    """Regras de como pratos são tocados.
+    - crash: acompanha bumbo/caixa (ou é muito forte); não se repete a < 0,4 s
+    - condução: num compasso o baterista conduz num prato só; a minoria vira a maioria."""
+    from collections import Counter, defaultdict
+    apoio = defaultdict(set)
+    for n in notas:
+        if n["peca"] in ("kick", "snare"):
+            apoio[n["batida"]].add(n["peca"])
+    saem, crashes, ult_t = set(), 0, -9
+    for k, n in enumerate(notas):
+        if not n["peca"].startswith("crash"):
+            continue
+        ok = bool(apoio.get(n["batida"])) or n["forca"] >= 0.8
+        if ok and n["tempo"] - ult_t >= 0.4:
+            ult_t = n["tempo"]
+        else:
+            saem.add(k); crashes += 1
+    notas = [n for k, n in enumerate(notas) if k not in saem]
+
+    por = defaultdict(list)
+    for n in notas:
+        if n["peca"].startswith(("hh", "ride")):
+            por[int(n["batida"] // 4)].append(n)
+    trocas = 0
+    for lista in por.values():
+        c = Counter("hh" if n["peca"].startswith("hh") else "ride" for n in lista)
+        if c["hh"] >= 3 and c["ride"] >= 3 or (c["hh"] and c["ride"]):
+            maior = max(c, key=c.get)
+            if c[maior] / sum(c.values()) >= 0.6:
+                alvo = "hh_fechado" if maior == "hh" else "ride"
+                for n in lista:
+                    if not n["peca"].startswith(maior) and n["peca"] != "ride_cupula" and n["peca"] != "hh_aberto":
+                        n["peca"] = alvo; n["nota"] = kit.get(alvo, {}).get("nota", n["nota"]); trocas += 1
+    # remove duplicatas (mesma peça, mesma posição) criadas pela troca
+    vistos, unicas = set(), []
+    for n in notas:
+        if (n["peca"], n["batida"]) not in vistos:
+            vistos.add((n["peca"], n["batida"])); unicas.append(n)
+    print(f"  pratos: {crashes} crashes sem apoio removidos, {trocas} batidas de condução unificadas")
+    return unicas
+
+
 # divisões possíveis de um tempo e o "custo" de usá-las (prefere a mais simples)
 DIVISOES = {4: 0.000, 3: 0.006, 6: 0.010, 8: 0.012}
 
@@ -453,6 +496,25 @@ def processar(nome, origem="melhor"):
     bpm = 60.0 / np.median(np.diff(grade))
     print(f"  grade escolhida: {tipo}, tempo 1 deslocado {off} -> BPM ~ {bpm:.1f} "
           f"(repetição {rep:.2f}, backbeat {back:.2f})")
+    notas = regras_pratos(notas, kit)
+    # o backbeat (caixa no 2 e 4) não distingue tempo 1 de tempo 3; o crash distingue:
+    # crash marca começo de frase (tempo 1) ou antecipação ("e" do 4)
+    def pontos_inicio(ns, desloc):
+        sc = 0.0
+        for n in ns:
+            pos = ((n["batida"] + desloc) % 4)
+            if n["peca"].startswith("crash"):
+                sc += 1.0 if abs(pos) < 0.01 else (0.5 if abs(pos - 3.5) < 0.01 else 0)
+            elif n["peca"] == "kick" and abs(pos) < 0.01:
+                sc += 0.05
+        return sc
+    n_crash = sum(n["peca"].startswith("crash") for n in notas)
+    s0, s2 = pontos_inicio(notas, 0), pontos_inicio(notas, 2)
+    if n_crash >= 10 and s2 > 1.5 * s0:
+        passo = grade[1] - grade[0]
+        grade = np.concatenate([[grade[0] - 2 * passo, grade[0] - passo], grade])
+        notas = regras_pratos(montar_notas(ataques, grade), kit)
+        print(f"  tempo 1 movido 2 tempos pelos crashes (evidência {s2:.1f} vs {s0:.1f})")
     for n in notas:
         if n["tempo"] in tempos_flam and n["peca"].startswith(MAOS_PELE):
             n["flam"] = True
