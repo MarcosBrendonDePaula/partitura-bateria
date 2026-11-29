@@ -71,11 +71,12 @@ function carregarTrilhas() {
   }
   if (dados.audio_mix) { const m = new Audio(dados.audio_mix); m.preload = 'auto'; m.preservesPitch = true; eAudios.mix = m; }
 }
+let eFade = 1;   // 0..1: suaviza a saída e a entrada de cada volta (sem corte seco)
 function aplicarVolumes() {
   if (!est) return;
   const p = est.passos[est.passo];
   for (const [t, a] of Object.entries(eAudios))
-    a.volume = t === 'mix' ? ($('#eMusica').checked ? 0.5 : 0) : (p.trilhas.includes(t) ? 1 : 0);
+    a.volume = eFade * (t === 'mix' ? ($('#eMusica').checked ? 0.5 : 0) : (p.trilhas.includes(t) ? 1 : 0));
 }
 
 function eTocar() {
@@ -125,8 +126,11 @@ function tickEstudo() {
   if (!eTocando || !est || eReiniciando) return;
   const ref = eAudios.kick, t = ref.currentTime;
   if (t >= est.it.fim || ref.ended) {
-    eVoltas++; statusEstudo(); reiniciar(); return;
+    eVoltas++; statusEstudo(); eFade = 0; aplicarVolumes(); reiniciar(); return;
   }
+  // fade de 60 ms no fim e de 40 ms no começo da volta (em tempo de áudio)
+  const novoFade = Math.max(0, Math.min(1, (est.it.fim - t) / 0.06, (t - est.it.inicio + 0.03) / 0.04));
+  if (Math.abs(novoFade - eFade) > 0.02) { eFade = novoFade; aplicarVolumes(); }
   const b = Math.floor(batidaEm(t) + 0.02);
   if ($('#eMetro').checked && eUltBatida !== null && b !== eUltBatida) bip(b % 4 === 0);
   eUltBatida = b;
