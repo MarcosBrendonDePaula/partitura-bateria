@@ -1,0 +1,6 @@
+*.pth
+*.pkl
+modelos/
+treino/annotation/
+treino/audio/
+*.log
